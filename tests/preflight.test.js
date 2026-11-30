@@ -1445,6 +1445,8 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     'node --no-warnings "{mutationCopy}/scripts/run.js"',
     'node -r {reviewTree}/preload.js -e "console.log(1)"',
     'node --import={reviewTree}/hook.mjs -e "console.log(1)"',
+    'cd {reviewTree} && node --conditions production scripts/grok-review.js --out-file {outFile}',
+    'cd {reviewTree} && node -r ./preload.js -e "console.log(1)"',
   ]) {
     const res = detectUnsupportedProbeCommand(wrapperCmd);
     assert.equal(res.unsupported, true, `應辨識專案樹內包裝腳本為無法點火：${wrapperCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
@@ -1456,6 +1458,15 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     'cd {scanTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --disallowedTools \'Write,Edit(/{scanTree}/**)\' < /dev/null > {outFile}',
     'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}',
     'node -e "require(\'node:fs\').writeFileSync(process.argv[1], \'ok\')" {outFile}',
+    'cd {reviewTree} && node --conditions production /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && node --conditions=production /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && node -C production /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && node --input-type module -e "import fs from \'node:fs\';console.log(1)" {promptFile} {outFile}',
+    'cd {reviewTree} && node --input-type=module -e "import fs from \'node:fs\';console.log(1)" {promptFile} {outFile}',
+    'cd {reviewTree} && node --eval="console.log(1)" scripts/arg.js {outFile}',
+    'cd {reviewTree} && node --no-warnings /abs/cli.js scripts/arg.js {outFile}',
+    'cd {reviewTree} && node -r node:fs -e "console.log(1)" {promptFile} {outFile}',
+    'cd {reviewTree} && node -r dotenv/config /abs/cli.js {promptFile} {outFile}',
   ]) {
     const res = detectUnsupportedProbeCommand(supportedCmd);
     assert.equal(res.unsupported, false, `不應誤攔支援點火的命令：${supportedCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
@@ -1471,7 +1482,7 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
   assert.doesNotMatch(modErrSummary, /登入與連線狀態|\/private\/tmp/u);
 
   // 3. probeSeats 端對端：以理財專案實際 Grok／Gemini 包裝腳本命令呼叫，須直接回報無法點火且零 spawn、不誤報登入失敗；
-  //    同時驗證混合座位（複審為包裝腳本、掃描為可點火入口）與官方 Claude 含 Edit(/{reviewTree}/**) 假 CLI 通過
+  //    同時驗證混合座位、官方 Claude 含 Edit(/{reviewTree}/**)、以及 cd {reviewTree} && node 搭配合法選項值皆真實執行並通過收件
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-wrapper-'));
   try {
     const binDir = path.join(tmp, 'bin');
@@ -1498,6 +1509,15 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
       ].join('\n') + '\n',
       { mode: 0o755 },
     );
+    const fakeNodeCli = path.join(tmp, 'fake-node-cli.cjs');
+    fs.writeFileSync(
+      fakeNodeCli,
+      [
+        "const fs = require('node:fs');",
+        "const lines = fs.readFileSync(process.argv[2], 'utf8').split('\\n').slice(1).join('\\n');",
+        'fs.writeFileSync(process.argv[3], lines);',
+      ].join('\n') + '\n',
+    );
     const customEnv = { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH || '/usr/bin:/bin'}` };
 
     const settings = {
@@ -1508,6 +1528,9 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
         { id: 'Grok', role: 'AI 丙', account: 'owner' },
         { id: 'Gemini', role: 'AI 丁', account: 'owner' },
         { id: 'Mixed', role: 'AI 戊', account: 'owner' },
+        { id: 'NodeCondSpace', role: 'AI 己', account: 'owner' },
+        { id: 'NodeCondEq', role: 'AI 庚', account: 'owner' },
+        { id: 'NodeInlineEsm', role: 'AI 辛', account: 'owner' },
       ],
       reviewers: [
         {
@@ -1537,6 +1560,27 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
           strongest: 'mix-1',
           maxEffort: 'max',
           command: 'node {reviewTree}/scripts/mixed-review.js --out-file {outFile}',
+        },
+        {
+          participant: 'NodeCondSpace',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: `cd {reviewTree} && node --conditions production ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
+        },
+        {
+          participant: 'NodeCondEq',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: `cd {reviewTree} && node --conditions=production ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
+        },
+        {
+          participant: 'NodeInlineEsm',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: 'cd {reviewTree} && node --input-type module -e "import fs from \'node:fs\';fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1],\'utf8\').split(\'\\n\').slice(1).join(\'\\n\'))" {promptFile} {outFile}',
         },
       ],
       scanner: {
@@ -1585,6 +1629,17 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     assert.equal(spawnCalls, 1);
     assert.equal(claudeRes.probes[0].ok, true, `官方直接 CLI 命令應正常點火通過：${claudeRes.lines.join('\n')}`);
     assert.match(claudeRes.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
+
+    // (d) cd {reviewTree} && node 搭配合法選項值（--conditions production、--conditions=production、--input-type module -e）：
+    //     不得把選項值誤當相對腳本路徑，三者皆須實跑 1 次並通過 prepareVerdict 收件核驗
+    for (const seatName of ['NodeCondSpace', 'NodeCondEq', 'NodeInlineEsm']) {
+      spawnCalls = 0;
+      const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+      assert.equal(spawnCalls, 1, `${seatName} 合法 Node 選項不得被誤判跳過點火；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
+      assert.equal(res.probes[0].ok, true, `${seatName} 應正常點火通過：${res.lines.join('\n')}`);
+      assert.equal(res.probes[0].status, 0);
+      assert.match(res.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

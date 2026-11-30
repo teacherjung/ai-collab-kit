@@ -179,9 +179,16 @@ function extractCommandSpec(command) {
 }
 
 const SCRIPT_RUNNERS = new Set(['node', 'sh', 'bash', 'zsh', 'python', 'python3', 'deno', 'bun', 'tsx', 'ruby', 'perl']);
-const RUNNER_VALUE_FLAGS = new Set(['-r', '--require', '--import', '--loader', '--conditions', '-C', '--env-file', '-m']);
+const RUNNER_PATH_VALUE_FLAGS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '--env-file', '--env-file-if-exists']);
+const RUNNER_NON_PATH_VALUE_FLAGS = new Set([
+  '-C', '--conditions', '--input-type', '--experimental-default-type',
+  '--cpu-prof-dir', '--diagnostic-dir', '--heap-prof-dir',
+  '--max-old-space-size', '--max-semi-space-size', '--redirect-warnings',
+  '--title', '--v8-pool-size', '-m', '-W', '-X', '-o',
+]);
 const RUNNER_INLINE_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-c']);
 const SCRATCH_TREE_VAR_RE = /^\{(?:reviewTree|scanTree|mutationCopy)\}(?:\/(.+))?$/u;
+const RELATIVE_SCRIPT_EXT_RE = /\.(?:[cm]?js|[cm]?ts|sh|bash|zsh|py|rb|pl)$/iu;
 
 /** 依引號邊界切開 shell 命令段（&&、||、;、換行），避免把引號內參數切斷。 */
 function splitShellSegments(command) {
@@ -276,6 +283,7 @@ function tokenizeShellSegment(segment) {
 /**
  * 檢查啟動樣板是否依賴專案樹（{reviewTree}／{scanTree}／{mutationCopy}）內的包裝腳本。
  * 空白點火樹僅有 README.md，若將該類入口直接代入點火樹必然觸發 MODULE_NOT_FOUND，不得誤診為 CLI 登入或連線失敗。
+ * 對無法確定語意的純選項值（例如 --conditions production、--input-type module）保守放行，不誤攔合法直接 CLI 入口。
  */
 function detectUnsupportedProbeCommand(command) {
   const text = String(command || '').trim();
@@ -289,6 +297,18 @@ function detectUnsupportedProbeCommand(command) {
     const m = SCRATCH_TREE_VAR_RE.exec(tok);
     return Boolean(m && m[1] && m[1] !== 'README.md');
   };
+  const isRelativeScratchScript = (tok) => (
+    Boolean(tok)
+    && !tok.startsWith('/')
+    && !tok.startsWith('{')
+    && tok !== 'README.md'
+    && (tok.startsWith('./') || tok.startsWith('../') || tok.includes('/') || RELATIVE_SCRIPT_EXT_RE.test(tok))
+  );
+  const isExplicitRelativePath = (tok) => (
+    Boolean(tok)
+    && (tok.startsWith('./') || tok.startsWith('../'))
+    && tok !== './README.md'
+  );
 
   let inScratchTreeDir = false;
   for (const seg of splitShellSegments(text)) {
@@ -311,38 +331,60 @@ function detectUnsupportedProbeCommand(command) {
       return makeUnsupported(exe);
     }
     if (!SCRIPT_RUNNERS.has(exeBase)) continue;
+    let prevUnknownFlag = false;
     for (let i = idx + 1; i < tokens.length; i += 1) {
       const tok = tokens[i];
       if (!tok || tok === '|' || tok === '&') break;
       if (/^(?:\d+)?[<>]/u.test(tok)) {
         if (/^(?:\d+)?(?:<|>|>>)$/u.test(tok)) i += 1;
+        prevUnknownFlag = false;
         continue;
       }
       if (RUNNER_INLINE_FLAGS.has(tok)) break;
-      if (RUNNER_VALUE_FLAGS.has(tok)) {
+      if (RUNNER_NON_PATH_VALUE_FLAGS.has(tok)) {
+        i += 1;
+        prevUnknownFlag = false;
+        continue;
+      }
+      if (RUNNER_PATH_VALUE_FLAGS.has(tok)) {
         const val = tokens[i + 1] || '';
-        if (isScratchSubpath(val) || (inScratchTreeDir && val && !val.startsWith('/') && !val.startsWith('{') && val !== 'README.md')) {
+        if (isScratchSubpath(val) || (inScratchTreeDir && isExplicitRelativePath(val))) {
           return makeUnsupported(val);
         }
         i += 1;
+        prevUnknownFlag = false;
         continue;
       }
       if (tok.startsWith('--') && tok.includes('=')) {
-        const val = tok.slice(tok.indexOf('=') + 1);
-        if (isScratchSubpath(val)) return makeUnsupported(val);
+        const eqIdx = tok.indexOf('=');
+        const flagName = tok.slice(0, eqIdx);
+        const val = tok.slice(eqIdx + 1);
+        if (RUNNER_INLINE_FLAGS.has(flagName)) break;
+        if (RUNNER_PATH_VALUE_FLAGS.has(flagName) && (isScratchSubpath(val) || (inScratchTreeDir && isExplicitRelativePath(val)))) {
+          return makeUnsupported(val);
+        }
+        prevUnknownFlag = false;
         continue;
       }
       if (tok === '--') {
         const nextTok = tokens[i + 1] || '';
-        if (isScratchSubpath(nextTok) || (inScratchTreeDir && nextTok && !nextTok.startsWith('/') && !nextTok.startsWith('{') && nextTok !== 'README.md')) {
+        if (isScratchSubpath(nextTok) || (inScratchTreeDir && isRelativeScratchScript(nextTok))) {
           return makeUnsupported(nextTok);
         }
         break;
       }
-      if (tok.startsWith('-')) continue;
+      if (tok.startsWith('-')) {
+        prevUnknownFlag = true;
+        continue;
+      }
       if (isScratchSubpath(tok)) return makeUnsupported(tok);
-      if (inScratchTreeDir && !tok.startsWith('/') && !tok.startsWith('{') && tok !== 'README.md') {
+      if (inScratchTreeDir && isRelativeScratchScript(tok)) {
         return makeUnsupported(tok);
+      }
+      // 前一詞元為未列舉旗標且本詞元不像路徑／佔位符／腳本檔名時，視為該旗標的值繼續往後找，避免誤判
+      if (prevUnknownFlag && !tok.startsWith('/') && !tok.startsWith('{')) {
+        prevUnknownFlag = false;
+        continue;
       }
       break;
     }
