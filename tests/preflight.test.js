@@ -1454,7 +1454,8 @@ setTimeout(() => {
 });
 
 test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳本明確回報無法點火（不誤診登入失敗），不誤攔官方直接 CLI 並正確歸類 MODULE_NOT_FOUND', async () => {
-  // 1. 純函式分類：命中專案樹內包裝腳本，不誤攔官方 Claude／Codex／--grok-exec 與 inline node -e
+  // 1. 純函式分類：僅靜態攔截無歧義的直接可執行檔與無前置旗標之直譯器首參數腳本；
+  //    凡帶直譯器旗標或模組入口（含 python3 -m、node --conditions／--report-directory／--no-warnings）皆不靜態猜測，交由真實點火處理
   for (const wrapperCmd of [
     'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort} --review-tree {reviewTree} --out-file {outFile}',
     'node {reviewTree}/scripts/gemini-review.js --model {model} --effort {effort} --review-tree {reviewTree} --out-file {outFile}',
@@ -1462,13 +1463,6 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     'cd {reviewTree} && node scripts/grok-review.js --out-file {outFile}',
     'cd {reviewTree} && ./scripts/custom-wrapper.sh --out {outFile}',
     '"{reviewTree}/scripts/custom-wrapper.sh" --out {outFile}',
-    'node --no-warnings "{mutationCopy}/scripts/run.js"',
-    'node -r {reviewTree}/preload.js -e "console.log(1)"',
-    'node --import={reviewTree}/hook.mjs -e "console.log(1)"',
-    'cd {reviewTree} && node --conditions production scripts/grok-review.js --out-file {outFile}',
-    'cd {reviewTree} && node --report-directory ./reports scripts/grok-review.js --out-file {outFile}',
-    'cd {reviewTree} && node --report-directory=./reports scripts/grok-review.js --out-file {outFile}',
-    'cd {reviewTree} && node -r ./preload.js -e "console.log(1)"',
   ]) {
     const res = detectUnsupportedProbeCommand(wrapperCmd);
     assert.equal(res.unsupported, true, `應辨識專案樹內包裝腳本為無法點火：${wrapperCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
@@ -1480,6 +1474,7 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     'cd {scanTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --disallowedTools \'Write,Edit(/{scanTree}/**)\' < /dev/null > {outFile}',
     'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}',
     'node -e "require(\'node:fs\').writeFileSync(process.argv[1], \'ok\')" {outFile}',
+    'cd {reviewTree} && node /abs/cli.js ./output.json {promptFile} {outFile}',
     'cd {reviewTree} && node --conditions production /abs/cli.js {promptFile} {outFile}',
     'cd {reviewTree} && node --conditions=production /abs/cli.js {promptFile} {outFile}',
     'cd {reviewTree} && node -C production /abs/cli.js {promptFile} {outFile}',
@@ -1493,12 +1488,16 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     'cd {reviewTree} && node --trace-event-file-pattern ./trace.log /abs/cli.js {promptFile} {outFile}',
     'cd {reviewTree} && node --eval="console.log(1)" scripts/arg.js {outFile}',
     'cd {reviewTree} && node --no-warnings /abs/cli.js scripts/arg.js {outFile}',
+    'cd {reviewTree} && node --no-warnings {reviewTree}/scripts/missing.js {outFile}',
     'cd {reviewTree} && node -r node:fs -e "console.log(1)" {promptFile} {outFile}',
     'cd {reviewTree} && node -r dotenv/config /abs/cli.js {promptFile} {outFile}',
     'cd {reviewTree} && sh -C /abs/cli.sh scripts/arg.sh {outFile}',
+    'cd {reviewTree} && python3 -m audit_python_cli hello {promptFile} {outFile}',
+    'cd {reviewTree} && python3 -m audit_python_cli ./output.json {promptFile} {outFile}',
+    'cd {reviewTree} && python3 -m audit_python_cli "Answer with output/result.json" {promptFile} {outFile}',
   ]) {
     const res = detectUnsupportedProbeCommand(supportedCmd);
-    assert.equal(res.unsupported, false, `不應誤攔支援點火的命令：${supportedCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
+    assert.equal(res.unsupported, false, `不應靜態攔截合法或帶旗標的命令：${supportedCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
   }
 
   // 2. summarizeProbeFailure：MODULE_NOT_FOUND 明確歸類，不誤診為登入或連線失敗
@@ -1510,12 +1509,16 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
   assert.match(modErrSummary, /MODULE_NOT_FOUND/u);
   assert.doesNotMatch(modErrSummary, /登入與連線狀態|\/private\/tmp/u);
 
-  // 3. probeSeats 端對端：以理財專案實際 Grok／Gemini 包裝腳本命令呼叫，須直接回報無法點火且零 spawn、不誤報登入失敗；
-  //    同時驗證混合座位、官方 Claude 含 Edit(/{reviewTree}/**)、以及 cd {reviewTree} && node 搭配各類合法選項（含未列舉旗標與報告輸出位置）皆真實執行並通過收件
+  // 3. probeSeats 端對端：驗證無前置旗標專案包裝腳本零 spawn、混合座位、官方 Claude、帶旗標 Node 選項、
+  //    Python -m 模組入口（普通字串／路徑型引數／含斜線提示），以及帶旗標缺檔腳本於執行期歸類 MODULE_NOT_FOUND
+  const pythonBin = defaultWhich('python3');
+  assert.ok(pythonBin, '測試環境應具備 python3 以執行 Python -m 模組入口點火驗證');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-wrapper-'));
   try {
     const binDir = path.join(tmp, 'bin');
+    const pyModDir = path.join(tmp, 'pymods');
     fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(pyModDir, { recursive: true });
     // 建立假 claude 執行檔：依 prompt.md 裡要求的示範輸出原樣印到 stdout（模擬官方 claude -p ... > {outFile}）
     const fakeClaude = path.join(binDir, 'claude');
     fs.writeFileSync(
@@ -1547,7 +1550,24 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
         'fs.writeFileSync(process.argv[3], lines);',
       ].join('\n') + '\n',
     );
-    const customEnv = { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH || '/usr/bin:/bin'}` };
+    const fakePyMod = path.join(pyModDir, 'audit_python_cli.py');
+    fs.writeFileSync(
+      fakePyMod,
+      [
+        'import sys',
+        'prompt_file, out_file = sys.argv[-2], sys.argv[-1]',
+        'with open(prompt_file, "r", encoding="utf-8") as f:',
+        '    body = "\\n".join(f.read().split("\\n")[1:])',
+        'with open(out_file, "w", encoding="utf-8") as f:',
+        '    f.write(body)',
+      ].join('\n') + '\n',
+    );
+    const customEnv = {
+      ...process.env,
+      PATH: `${binDir}${path.delimiter}${process.env.PATH || '/usr/bin:/bin'}`,
+      PYTHONPATH: pyModDir,
+      PYTHONDONTWRITEBYTECODE: '1',
+    };
 
     const settings = {
       platform: { project: 'example/finance' },
@@ -1566,6 +1586,10 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
         { id: 'NodeReportFileEq', role: 'AI 丑', account: 'owner' },
         { id: 'NodeEnvOptional', role: 'AI 寅', account: 'owner' },
         { id: 'NodeUnlistedPathFlag', role: 'AI 卯', account: 'owner' },
+        { id: 'PyModPlain', role: 'AI 辰', account: 'owner' },
+        { id: 'PyModRelPath', role: 'AI 巳', account: 'owner' },
+        { id: 'PyModSlashPrompt', role: 'AI 午', account: 'owner' },
+        { id: 'NodeFlaggedMissing', role: 'AI 未', account: 'owner' },
       ],
       reviewers: [
         {
@@ -1659,6 +1683,34 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
           maxEffort: 'max',
           command: `cd {reviewTree} && node --trace-event-file-pattern ./trace.log ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
         },
+        {
+          participant: 'PyModPlain',
+          source: 'Python CLI',
+          strongest: 'py-1',
+          maxEffort: 'max',
+          command: 'cd {reviewTree} && python3 -m audit_python_cli hello {promptFile} {outFile}',
+        },
+        {
+          participant: 'PyModRelPath',
+          source: 'Python CLI',
+          strongest: 'py-1',
+          maxEffort: 'max',
+          command: 'cd {reviewTree} && python3 -m audit_python_cli ./output.json {promptFile} {outFile}',
+        },
+        {
+          participant: 'PyModSlashPrompt',
+          source: 'Python CLI',
+          strongest: 'py-1',
+          maxEffort: 'max',
+          command: 'cd {reviewTree} && python3 -m audit_python_cli "Answer with output/result.json" {promptFile} {outFile}',
+        },
+        {
+          participant: 'NodeFlaggedMissing',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: 'cd {reviewTree} && node --no-warnings {reviewTree}/scripts/missing.js {outFile}',
+        },
       ],
       scanner: {
         participant: 'Mixed',
@@ -1676,7 +1728,7 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
       return spawn(...args);
     };
 
-    // (a) Grok 與 Gemini 皆為專案內包裝腳本：零 spawn、明確標示無法點火、不誤報登入失敗
+    // (a) Grok 與 Gemini 皆為無前置旗標專案包裝腳本：零 spawn、明確標示無法點火、不誤報登入失敗
     const grokRes = await probeSeats(settings, { seatFilter: 'Grok', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
     const geminiRes = await probeSeats(settings, { seatFilter: 'Gemini', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
     assert.equal(spawnCalls, 0, '純專案包裝腳本座位不應真的啟動子行程碰壁；查 tools/preflight.js probeSeats，重跑 node --test tests/preflight.test.js');
@@ -1707,8 +1759,8 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     assert.equal(claudeRes.probes[0].ok, true, `官方直接 CLI 命令應正常點火通過：${claudeRes.lines.join('\n')}`);
     assert.match(claudeRes.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
 
-    // (d) cd {reviewTree} && node 搭配合法選項值（含條件、模組型別、報告目錄／檔名空格與等號寫法、選用環境檔、未列舉路徑旗標）：
-    //     不得把選項值誤當相對腳本路徑，全部實跑 1 次並通過 prepareVerdict 收件核驗
+    // (d) 帶旗標之 Node 選項與 Python -m 模組入口（普通字串、路徑型引數、含斜線提示文字）：
+    //     不靜態臆測旗標語意，全部實跑 1 次並通過 prepareVerdict 收件核驗
     for (const seatName of [
       'NodeCondSpace',
       'NodeCondEq',
@@ -1719,14 +1771,27 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
       'NodeReportFileEq',
       'NodeEnvOptional',
       'NodeUnlistedPathFlag',
+      'PyModPlain',
+      'PyModRelPath',
+      'PyModSlashPrompt',
     ]) {
       spawnCalls = 0;
       const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
-      assert.equal(spawnCalls, 1, `${seatName} 合法 Node 選項不得被誤判跳過點火；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
+      assert.equal(spawnCalls, 1, `${seatName} 合法選項或模組入口不得被誤判跳過點火；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
       assert.equal(res.probes[0].ok, true, `${seatName} 應正常點火通過：${res.lines.join('\n')}`);
       assert.equal(res.probes[0].status, 0);
       assert.match(res.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
     }
+
+    // (e) 帶旗標但實際指向空白樹缺失腳本時：不靜態猜測、實跑 1 次後由 summarizeProbeFailure 歸類 MODULE_NOT_FOUND（不誤報登入失敗、不外洩路徑）
+    spawnCalls = 0;
+    const missingFlaggedRes = await probeSeats(settings, { seatFilter: 'NodeFlaggedMissing', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    assert.equal(spawnCalls, 1, '帶旗標命令應交真實點火執行而非靜態跳過');
+    assert.equal(missingFlaggedRes.probes[0].ok, false);
+    assert.notEqual(missingFlaggedRes.probes[0].status, 0);
+    const missingText = missingFlaggedRes.lines.join('\n');
+    assert.match(missingText, /MODULE_NOT_FOUND/u);
+    assert.doesNotMatch(missingText, /登入與連線狀態|\/private\/tmp/u);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

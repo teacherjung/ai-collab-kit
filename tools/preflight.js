@@ -178,64 +178,7 @@ function extractCommandSpec(command) {
   return { bin: null, usesGrokExec: false };
 }
 
-const NODE_FLAG_PROFILE = {
-  inlineFlags: new Set(['-e', '--eval', '-p', '--print']),
-  pathValueFlags: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '--env-file']),
-  nonPathValueFlags: new Set([
-    '-C', '--conditions', '--input-type', '--experimental-default-type',
-    '--env-file-if-exists',
-    '--report-directory', '--report-filename', '--report-signal',
-    '--cpu-prof-dir', '--cpu-prof-name', '--cpu-prof-interval',
-    '--diagnostic-dir',
-    '--heap-prof-dir', '--heap-prof-name', '--heap-prof-interval',
-    '--max-old-space-size', '--max-semi-space-size', '--redirect-warnings',
-    '--title', '--v8-pool-size',
-  ]),
-  boolFlags: new Set([
-    '--no-warnings', '--no-deprecation', '--throw-deprecation', '--trace-deprecation',
-    '--trace-warnings', '--pending-deprecation', '--enable-source-maps',
-    '--experimental-strip-types', '--experimental-vm-modules', '--expose-gc',
-    '--preserve-symlinks', '--preserve-symlinks-main', '--use-strict',
-    '--report-uncaught-exception', '--report-on-fatalerror', '--report-on-signal',
-  ]),
-};
-const SHELL_FLAG_PROFILE = {
-  inlineFlags: new Set(['-c']),
-  pathValueFlags: new Set(),
-  nonPathValueFlags: new Set(['-o', '+o']),
-  boolFlags: new Set(['-e', '-u', '-x', '-f', '-n', '-v', '-l', '--login', '--noprofile', '--norc']),
-};
-const PYTHON_FLAG_PROFILE = {
-  inlineFlags: new Set(['-c']),
-  pathValueFlags: new Set(),
-  nonPathValueFlags: new Set(['-m', '-W', '-X']),
-  boolFlags: new Set(['-u', '-B', '-E', '-I', '-O', '-P', '-s', '-S', '-v']),
-};
-const INLINE_E_FLAG_PROFILE = {
-  inlineFlags: new Set(['-e']),
-  pathValueFlags: new Set(),
-  nonPathValueFlags: new Set(),
-  boolFlags: new Set(),
-};
-const EMPTY_FLAG_PROFILE = {
-  inlineFlags: new Set(),
-  pathValueFlags: new Set(),
-  nonPathValueFlags: new Set(),
-  boolFlags: new Set(),
-};
-const RUNNER_FLAG_PROFILES = new Map([
-  ['node', NODE_FLAG_PROFILE],
-  ['sh', SHELL_FLAG_PROFILE],
-  ['bash', SHELL_FLAG_PROFILE],
-  ['zsh', SHELL_FLAG_PROFILE],
-  ['python', PYTHON_FLAG_PROFILE],
-  ['python3', PYTHON_FLAG_PROFILE],
-  ['ruby', INLINE_E_FLAG_PROFILE],
-  ['perl', INLINE_E_FLAG_PROFILE],
-  ['deno', EMPTY_FLAG_PROFILE],
-  ['bun', EMPTY_FLAG_PROFILE],
-  ['tsx', EMPTY_FLAG_PROFILE],
-]);
+const SCRIPT_RUNNERS = new Set(['node', 'sh', 'bash', 'zsh', 'python', 'python3', 'deno', 'bun', 'tsx', 'ruby', 'perl']);
 const SCRATCH_TREE_VAR_RE = /^\{(?:reviewTree|scanTree|mutationCopy)\}(?:\/(.+))?$/u;
 const RELATIVE_SCRIPT_EXT_RE = /\.(?:[cm]?js|[cm]?ts|sh|bash|zsh|py|rb|pl)$/iu;
 
@@ -330,9 +273,10 @@ function tokenizeShellSegment(segment) {
 }
 
 /**
- * 檢查啟動樣板是否依賴專案樹（{reviewTree}／{scanTree}／{mutationCopy}）內的包裝腳本。
- * 空白點火樹僅有 README.md，若將該類入口直接代入點火樹必然觸發 MODULE_NOT_FOUND，不得誤診為 CLI 登入或連線失敗。
- * 僅在能確定該詞元為入口腳本或必載依賴時才靜態標記無法點火；遇到未列舉的直譯器旗標時保留不確定性、改交真實點火驗證，避免把報告目錄等選項值誤判為包裝腳本。
+ * 檢查啟動樣板是否直接依賴專案樹（{reviewTree}／{scanTree}／{mutationCopy}）內的包裝腳本。
+ * 空白點火樹僅有 README.md，靜態前檢僅涵蓋「無歧義的直接可執行檔」與「直譯器第一個參數即為腳本路徑（不帶前置旗標）」兩類；
+ * 不代各直譯器剖析旗標或模組入口語意——凡帶旗標者（例如 python3 -m、node --conditions／--report-directory／--no-warnings）交由真實點火執行，
+ * 若實際因缺檔失敗則由 summarizeProbeFailure 歸類（Node 缺失腳本歸類為 MODULE_NOT_FOUND），避免把選項值或被啟動程式的引數誤判為包裝腳本。
  */
 function detectUnsupportedProbeCommand(command) {
   const text = String(command || '').trim();
@@ -351,12 +295,8 @@ function detectUnsupportedProbeCommand(command) {
     && !tok.startsWith('/')
     && !tok.startsWith('{')
     && tok !== 'README.md'
-    && (tok.startsWith('./') || tok.startsWith('../') || tok.includes('/') || RELATIVE_SCRIPT_EXT_RE.test(tok))
-  );
-  const isExplicitRelativePath = (tok) => (
-    Boolean(tok)
-    && (tok.startsWith('./') || tok.startsWith('../'))
     && tok !== './README.md'
+    && (tok.startsWith('./') || tok.startsWith('../') || tok.includes('/') || RELATIVE_SCRIPT_EXT_RE.test(tok))
   );
 
   let inScratchTreeDir = false;
@@ -376,58 +316,18 @@ function detectUnsupportedProbeCommand(command) {
       continue;
     }
     if (isScratchSubpath(exe)) return makeUnsupported(exe);
-    if (inScratchTreeDir && (exe.startsWith('./') || (exe.includes('/') && !exe.startsWith('/')))) {
+    if (inScratchTreeDir && exe !== './README.md' && (exe.startsWith('./') || (exe.includes('/') && !exe.startsWith('/')))) {
       return makeUnsupported(exe);
     }
-    const profile = RUNNER_FLAG_PROFILES.get(exeBase);
-    if (!profile) continue;
-    for (let i = idx + 1; i < tokens.length; i += 1) {
-      const tok = tokens[i];
-      if (!tok || tok === '|' || tok === '&') break;
-      if (/^(?:\d+)?[<>]/u.test(tok)) {
-        if (/^(?:\d+)?(?:<|>|>>)$/u.test(tok)) i += 1;
-        continue;
-      }
-      if (profile.inlineFlags.has(tok)) break;
-      if (profile.nonPathValueFlags.has(tok)) {
-        i += 1;
-        continue;
-      }
-      if (profile.pathValueFlags.has(tok)) {
-        const val = tokens[i + 1] || '';
-        if (isScratchSubpath(val) || (inScratchTreeDir && isExplicitRelativePath(val))) {
-          return makeUnsupported(val);
-        }
-        i += 1;
-        continue;
-      }
-      if (tok.startsWith('--') && tok.includes('=')) {
-        const eqIdx = tok.indexOf('=');
-        const flagName = tok.slice(0, eqIdx);
-        const val = tok.slice(eqIdx + 1);
-        if (profile.inlineFlags.has(flagName)) break;
-        if (profile.pathValueFlags.has(flagName) && (isScratchSubpath(val) || (inScratchTreeDir && isExplicitRelativePath(val)))) {
-          return makeUnsupported(val);
-        }
-        continue;
-      }
-      if (tok === '--') {
-        const nextTok = tokens[i + 1] || '';
-        if (isScratchSubpath(nextTok) || (inScratchTreeDir && isRelativeScratchScript(nextTok))) {
-          return makeUnsupported(nextTok);
-        }
-        break;
-      }
-      if (profile.boolFlags.has(tok)) continue;
-      if (tok.startsWith('-')) {
-        // 未列舉旗標無法確定是否帶值，其後詞元可能是路徑型選項值而非入口腳本；保留不確定性，改交真實點火驗證
-        break;
-      }
-      if (isScratchSubpath(tok)) return makeUnsupported(tok);
-      if (inScratchTreeDir && isRelativeScratchScript(tok)) {
-        return makeUnsupported(tok);
-      }
-      break;
+    if (!SCRIPT_RUNNERS.has(exeBase)) continue;
+    const firstArg = tokens[idx + 1] || '';
+    // 不代直譯器剖析旗標與模組入口（例如 python3 -m、node --conditions／--report-directory）；
+    // 僅在無前置旗標且第一個參數明確為腳本路徑時靜態分類，其餘交由真實點火與執行期錯誤歸類處理。
+    if (!firstArg || firstArg.startsWith('-') || firstArg.startsWith('+') || /^(?:\d+)?[<>]/u.test(firstArg) || firstArg === '|' || firstArg === '&') {
+      continue;
+    }
+    if (isScratchSubpath(firstArg) || (inScratchTreeDir && isRelativeScratchScript(firstArg))) {
+      return makeUnsupported(firstArg);
     }
   }
   return { unsupported: false, scriptPath: null, reason: null };
