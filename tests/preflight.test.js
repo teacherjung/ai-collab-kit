@@ -111,26 +111,47 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
     assert.equal(defaultWhich('no-such-cli', { env: { PATH: binDir }, homedir: tmp }), null);
     assert.equal(defaultWhich(path.join(tmp, 'no-such-dir', 'gemini'), { env: { PATH: binDir }, homedir: tmp }), null, '帶明確路徑時只查該路徑，不拿 PATH 同名檔冒充');
 
-    // 後備目錄搜尋：CLI 不在 PATH 時，仍必須在 ~/.local/bin、~/.grok/bin、/opt/homebrew/bin、/usr/local/bin 找到
-    const localBinDir = path.join(tmp, '.local', 'bin');
-    fs.mkdirSync(localBinDir, { recursive: true });
-    const onlyLocalCli = path.join(localBinDir, 'only-local-cli');
-    fs.writeFileSync(onlyLocalCli, '#!/bin/sh\n', { mode: 0o755 });
-    assert.equal(defaultWhich('only-local-cli', { env: { PATH: '' }, homedir: tmp }), onlyLocalCli, 'PATH 缺項時須命中 ~/.local/bin 後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js');
-    for (const fixedFallbackDir of ['/opt/homebrew/bin', '/usr/local/bin']) {
-      const targetBin = path.join(fixedFallbackDir, 'only-fallback-cli');
-      const fakeFs = {
+    // 後備目錄搜尋：以 fsImpl 替身完全隔離本機真實安裝，驗四個後備目錄於 PATH 缺項時皆可命中且維持既有優先順序
+    const makeFakeFs = (presentPaths) => {
+      const present = new Set(presentPaths);
+      return {
         constants: fs.constants,
         statSync: (p) => {
-          if (p === targetBin) return { isFile: () => true };
+          if (present.has(p)) return { isFile: () => true };
           throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
         },
         accessSync: (p) => {
-          if (p !== targetBin) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          if (!present.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
         },
       };
-      assert.equal(defaultWhich('only-fallback-cli', { env: { PATH: '' }, homedir: tmp, fsImpl: fakeFs }), targetBin, `PATH 缺項時須命中 ${fixedFallbackDir} 後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js`);
+    };
+    const fallbackDirs = [
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      path.join(tmp, '.local', 'bin'),
+      path.join(tmp, '.grok', 'bin'),
+    ];
+    for (const fallbackDir of fallbackDirs) {
+      const targetBin = path.join(fallbackDir, 'grok');
+      assert.equal(
+        defaultWhich('grok', { env: { PATH: '' }, homedir: tmp, fsImpl: makeFakeFs([targetBin]) }),
+        targetBin,
+        `PATH 缺項且僅 ${fallbackDir} 有候選時須命中該後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js`,
+      );
     }
+    const usrLocalGrok = path.join('/usr/local/bin', 'grok');
+    const homeGrok = path.join(tmp, '.grok', 'bin', 'grok');
+    const pathGrok = path.join(binDir, 'grok');
+    assert.equal(
+      defaultWhich('grok', { env: { PATH: '' }, homedir: tmp, fsImpl: makeFakeFs([usrLocalGrok, homeGrok]) }),
+      usrLocalGrok,
+      '較早後備目錄（/usr/local/bin）已有候選時應優先命中，不可被 ~/.grok/bin 蓋過；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js',
+    );
+    assert.equal(
+      defaultWhich('grok', { env: { PATH: binDir }, homedir: tmp, fsImpl: makeFakeFs([pathGrok, usrLocalGrok, homeGrok]) }),
+      pathGrok,
+      'env.PATH 內候選應優先於所有後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js',
+    );
 
     const secretMarker = 'SUPER-SECRET-GROK-BEARER-DO-NOT-READ';
     const grokDir = path.join(tmp, '.grok');
@@ -138,7 +159,6 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
     fs.mkdirSync(grokBinDir, { recursive: true });
     const grokFixedBin = path.join(grokBinDir, 'grok');
     fs.writeFileSync(grokFixedBin, '#!/bin/sh\n', { mode: 0o755 });
-    assert.equal(defaultWhich('grok', { env: { PATH: '' }, homedir: tmp }), grokFixedBin, 'PATH 缺項時須命中 ~/.grok/bin 後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js');
     const authFile = path.join(grokDir, 'auth.json');
     fs.writeFileSync(authFile, JSON.stringify({ key: secretMarker }), { mode: 0o600 });
 
@@ -1446,6 +1466,8 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     'node -r {reviewTree}/preload.js -e "console.log(1)"',
     'node --import={reviewTree}/hook.mjs -e "console.log(1)"',
     'cd {reviewTree} && node --conditions production scripts/grok-review.js --out-file {outFile}',
+    'cd {reviewTree} && node --report-directory ./reports scripts/grok-review.js --out-file {outFile}',
+    'cd {reviewTree} && node --report-directory=./reports scripts/grok-review.js --out-file {outFile}',
     'cd {reviewTree} && node -r ./preload.js -e "console.log(1)"',
   ]) {
     const res = detectUnsupportedProbeCommand(wrapperCmd);
@@ -1463,10 +1485,17 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     'cd {reviewTree} && node -C production /abs/cli.js {promptFile} {outFile}',
     'cd {reviewTree} && node --input-type module -e "import fs from \'node:fs\';console.log(1)" {promptFile} {outFile}',
     'cd {reviewTree} && node --input-type=module -e "import fs from \'node:fs\';console.log(1)" {promptFile} {outFile}',
+    'cd {reviewTree} && node --report-directory ./reports /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && node --report-directory=./reports /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && node --report-filename reports/report.json /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && node --report-filename=reports/report.json /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && node --env-file-if-exists ./.missing-env /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && node --trace-event-file-pattern ./trace.log /abs/cli.js {promptFile} {outFile}',
     'cd {reviewTree} && node --eval="console.log(1)" scripts/arg.js {outFile}',
     'cd {reviewTree} && node --no-warnings /abs/cli.js scripts/arg.js {outFile}',
     'cd {reviewTree} && node -r node:fs -e "console.log(1)" {promptFile} {outFile}',
     'cd {reviewTree} && node -r dotenv/config /abs/cli.js {promptFile} {outFile}',
+    'cd {reviewTree} && sh -C /abs/cli.sh scripts/arg.sh {outFile}',
   ]) {
     const res = detectUnsupportedProbeCommand(supportedCmd);
     assert.equal(res.unsupported, false, `不應誤攔支援點火的命令：${supportedCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
@@ -1482,7 +1511,7 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
   assert.doesNotMatch(modErrSummary, /登入與連線狀態|\/private\/tmp/u);
 
   // 3. probeSeats 端對端：以理財專案實際 Grok／Gemini 包裝腳本命令呼叫，須直接回報無法點火且零 spawn、不誤報登入失敗；
-  //    同時驗證混合座位、官方 Claude 含 Edit(/{reviewTree}/**)、以及 cd {reviewTree} && node 搭配合法選項值皆真實執行並通過收件
+  //    同時驗證混合座位、官方 Claude 含 Edit(/{reviewTree}/**)、以及 cd {reviewTree} && node 搭配各類合法選項（含未列舉旗標與報告輸出位置）皆真實執行並通過收件
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-wrapper-'));
   try {
     const binDir = path.join(tmp, 'bin');
@@ -1531,6 +1560,12 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
         { id: 'NodeCondSpace', role: 'AI 己', account: 'owner' },
         { id: 'NodeCondEq', role: 'AI 庚', account: 'owner' },
         { id: 'NodeInlineEsm', role: 'AI 辛', account: 'owner' },
+        { id: 'NodeReportDirSpace', role: 'AI 壬', account: 'owner' },
+        { id: 'NodeReportDirEq', role: 'AI 癸', account: 'owner' },
+        { id: 'NodeReportFileSpace', role: 'AI 子', account: 'owner' },
+        { id: 'NodeReportFileEq', role: 'AI 丑', account: 'owner' },
+        { id: 'NodeEnvOptional', role: 'AI 寅', account: 'owner' },
+        { id: 'NodeUnlistedPathFlag', role: 'AI 卯', account: 'owner' },
       ],
       reviewers: [
         {
@@ -1582,6 +1617,48 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
           maxEffort: 'max',
           command: 'cd {reviewTree} && node --input-type module -e "import fs from \'node:fs\';fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1],\'utf8\').split(\'\\n\').slice(1).join(\'\\n\'))" {promptFile} {outFile}',
         },
+        {
+          participant: 'NodeReportDirSpace',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: `cd {reviewTree} && node --report-directory ./reports ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
+        },
+        {
+          participant: 'NodeReportDirEq',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: `cd {reviewTree} && node --report-directory=./reports ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
+        },
+        {
+          participant: 'NodeReportFileSpace',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: `cd {reviewTree} && node --report-filename reports/report.json ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
+        },
+        {
+          participant: 'NodeReportFileEq',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: `cd {reviewTree} && node --report-filename=reports/report.json ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
+        },
+        {
+          participant: 'NodeEnvOptional',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: `cd {reviewTree} && node --env-file-if-exists ./.missing-env ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
+        },
+        {
+          participant: 'NodeUnlistedPathFlag',
+          source: 'Node CLI',
+          strongest: 'node-1',
+          maxEffort: 'max',
+          command: `cd {reviewTree} && node --trace-event-file-pattern ./trace.log ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
+        },
       ],
       scanner: {
         participant: 'Mixed',
@@ -1630,9 +1707,19 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
     assert.equal(claudeRes.probes[0].ok, true, `官方直接 CLI 命令應正常點火通過：${claudeRes.lines.join('\n')}`);
     assert.match(claudeRes.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
 
-    // (d) cd {reviewTree} && node 搭配合法選項值（--conditions production、--conditions=production、--input-type module -e）：
-    //     不得把選項值誤當相對腳本路徑，三者皆須實跑 1 次並通過 prepareVerdict 收件核驗
-    for (const seatName of ['NodeCondSpace', 'NodeCondEq', 'NodeInlineEsm']) {
+    // (d) cd {reviewTree} && node 搭配合法選項值（含條件、模組型別、報告目錄／檔名空格與等號寫法、選用環境檔、未列舉路徑旗標）：
+    //     不得把選項值誤當相對腳本路徑，全部實跑 1 次並通過 prepareVerdict 收件核驗
+    for (const seatName of [
+      'NodeCondSpace',
+      'NodeCondEq',
+      'NodeInlineEsm',
+      'NodeReportDirSpace',
+      'NodeReportDirEq',
+      'NodeReportFileSpace',
+      'NodeReportFileEq',
+      'NodeEnvOptional',
+      'NodeUnlistedPathFlag',
+    ]) {
       spawnCalls = 0;
       const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
       assert.equal(spawnCalls, 1, `${seatName} 合法 Node 選項不得被誤判跳過點火；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
