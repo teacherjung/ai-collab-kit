@@ -178,6 +178,178 @@ function extractCommandSpec(command) {
   return { bin: null, usesGrokExec: false };
 }
 
+const SCRIPT_RUNNERS = new Set(['node', 'sh', 'bash', 'zsh', 'python', 'python3', 'deno', 'bun', 'tsx', 'ruby', 'perl']);
+const RUNNER_VALUE_FLAGS = new Set(['-r', '--require', '--import', '--loader', '--conditions', '-C', '--env-file', '-m']);
+const RUNNER_INLINE_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-c']);
+const SCRATCH_TREE_VAR_RE = /^\{(?:reviewTree|scanTree|mutationCopy)\}(?:\/(.+))?$/u;
+
+/** 依引號邊界切開 shell 命令段（&&、||、;、換行），避免把引號內參數切斷。 */
+function splitShellSegments(command) {
+  const segments = [];
+  let cur = '';
+  let quote = '';
+  let escaped = false;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== '\'') {
+      cur += ch;
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = '';
+      cur += ch;
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ';' || ch === '\n') {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      i += 1;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
+/** 依引號邊界切開單一命令段的詞元並剝除外層引號。 */
+function tokenizeShellSegment(segment) {
+  const tokens = [];
+  let cur = '';
+  let quote = '';
+  let escaped = false;
+  let hasToken = false;
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i];
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '\\' && quote !== '\'') {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = '';
+      else cur += ch;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      if (hasToken) {
+        tokens.push(cur);
+        cur = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    cur += ch;
+    hasToken = true;
+  }
+  if (hasToken) tokens.push(cur);
+  return tokens;
+}
+
+/**
+ * 檢查啟動樣板是否依賴專案樹（{reviewTree}／{scanTree}／{mutationCopy}）內的包裝腳本。
+ * 空白點火樹僅有 README.md，若將該類入口直接代入點火樹必然觸發 MODULE_NOT_FOUND，不得誤診為 CLI 登入或連線失敗。
+ */
+function detectUnsupportedProbeCommand(command) {
+  const text = String(command || '').trim();
+  if (!text || text === UNSET) return { unsupported: false, scriptPath: null, reason: null };
+  const makeUnsupported = (scriptPath) => ({
+    unsupported: true,
+    scriptPath,
+    reason: `此入口依賴專案樹內包裝腳本（${scriptPath}），空白點火樹無法進行點火檢查；請改由該座位正式入口與專案考題驗證`,
+  });
+  const isScratchSubpath = (tok) => {
+    const m = SCRATCH_TREE_VAR_RE.exec(tok);
+    return Boolean(m && m[1] && m[1] !== 'README.md');
+  };
+
+  let inScratchTreeDir = false;
+  for (const seg of splitShellSegments(text)) {
+    const tokens = tokenizeShellSegment(seg);
+    let idx = 0;
+    while (idx < tokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[idx]) || tokens[idx] === 'env')) {
+      idx += 1;
+    }
+    if (idx >= tokens.length) continue;
+    const exe = tokens[idx];
+    const exeBase = path.basename(exe);
+    if (exeBase === 'export') continue;
+    if (exeBase === 'cd') {
+      const target = tokens[idx + 1] || '';
+      inScratchTreeDir = SCRATCH_TREE_VAR_RE.test(target);
+      continue;
+    }
+    if (isScratchSubpath(exe)) return makeUnsupported(exe);
+    if (inScratchTreeDir && (exe.startsWith('./') || (exe.includes('/') && !exe.startsWith('/')))) {
+      return makeUnsupported(exe);
+    }
+    if (!SCRIPT_RUNNERS.has(exeBase)) continue;
+    for (let i = idx + 1; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (!tok || tok === '|' || tok === '&') break;
+      if (/^(?:\d+)?[<>]/u.test(tok)) {
+        if (/^(?:\d+)?(?:<|>|>>)$/u.test(tok)) i += 1;
+        continue;
+      }
+      if (RUNNER_INLINE_FLAGS.has(tok)) break;
+      if (RUNNER_VALUE_FLAGS.has(tok)) {
+        const val = tokens[i + 1] || '';
+        if (isScratchSubpath(val) || (inScratchTreeDir && val && !val.startsWith('/') && !val.startsWith('{') && val !== 'README.md')) {
+          return makeUnsupported(val);
+        }
+        i += 1;
+        continue;
+      }
+      if (tok.startsWith('--') && tok.includes('=')) {
+        const val = tok.slice(tok.indexOf('=') + 1);
+        if (isScratchSubpath(val)) return makeUnsupported(val);
+        continue;
+      }
+      if (tok === '--') {
+        const nextTok = tokens[i + 1] || '';
+        if (isScratchSubpath(nextTok) || (inScratchTreeDir && nextTok && !nextTok.startsWith('/') && !nextTok.startsWith('{') && nextTok !== 'README.md')) {
+          return makeUnsupported(nextTok);
+        }
+        break;
+      }
+      if (tok.startsWith('-')) continue;
+      if (isScratchSubpath(tok)) return makeUnsupported(tok);
+      if (inScratchTreeDir && !tok.startsWith('/') && !tok.startsWith('{') && tok !== 'README.md') {
+        return makeUnsupported(tok);
+      }
+      break;
+    }
+  }
+  return { unsupported: false, scriptPath: null, reason: null };
+}
+
 /** 收集設定裡登記的 reviewers 與 scanner 座位清單。 */
 function collectSeats(settings = {}) {
   const seats = new Map();
@@ -359,6 +531,9 @@ function summarizeProbeFailure(runRes, rawOut, verdictErr) {
   }
   if (/內容安全檢查未通過|dlp_[a-z_]+/iu.test(combined)) {
     return 'Grok 內容安全檢查未通過';
+  }
+  if (/ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|Cannot find module/iu.test(combined)) {
+    return '找不到啟動腳本或模組（MODULE_NOT_FOUND，請檢查命令路徑與相依套件）';
   }
   if (verdictErr && typeof verdictErr.message === 'string') {
     const msg = verdictErr.message;
@@ -853,6 +1028,31 @@ async function probeSeats(settings = {}, {
             model: seat.model,
             effort: seat.effort,
           }];
+      const supportedSpecs = [];
+      const unsupportedSpecs = [];
+      for (const spec of specsToRun) {
+        const rawTemplate = String(spec.command || '');
+        const isScanSpec = spec.mode === 'scan' || /--mode\s+scan\b/u.test(rawTemplate);
+        const modeLabel = specsToRun.length > 1 ? `［${isScanSpec ? '掃描' : '複審'}］` : '';
+        const unsupportedCheck = detectUnsupportedProbeCommand(rawTemplate);
+        if (unsupportedCheck.unsupported) {
+          unsupportedSpecs.push({ spec, modeLabel, reason: unsupportedCheck.reason });
+        } else {
+          supportedSpecs.push({ spec, modeLabel });
+        }
+      }
+      if (supportedSpecs.length === 0) {
+        const reason = unsupportedSpecs.map((u) => `${u.modeLabel}${u.reason}`).join('；');
+        lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚪ 此入口無法點火檢查（${reason}）`);
+        probes.push({
+          participant: seat.participant,
+          ok: false,
+          unsupported: true,
+          status: null,
+          reason,
+        });
+        continue;
+      }
       const probeRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `ack-probe-${seat.participant.toLowerCase()}-`)));
       const reviewTree = path.join(probeRoot, 'tree');
       const mutationCopy = path.join(probeRoot, 'mutation');
@@ -939,13 +1139,12 @@ async function probeSeats(settings = {}, {
 
         const verifiedNames = [];
         let seatFailed = null;
-        for (const spec of specsToRun) {
+        for (const { spec, modeLabel } of supportedSpecs) {
           const rawTemplate = String(spec.command || '');
           const isScanProbe = spec.mode === 'scan' || /--mode\s+scan\b/u.test(rawTemplate);
           const specSource = filled(spec.source) ? spec.source : seat.source;
           const specModel = filled(spec.model) ? spec.model : seat.model;
           const specEffort = filled(spec.effort) ? spec.effort : seat.effort;
-          const modeLabel = specsToRun.length > 1 ? `［${isScanProbe ? '掃描' : '複審'}］` : '';
 
           try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
           try { fs.rmSync(path.join(probeRoot, 'execution.json'), { force: true }); } catch { /* ignore */ }
@@ -1056,9 +1255,21 @@ async function probeSeats(settings = {}, {
         }
 
         const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
-        if (!seatFailed) {
+        if (!seatFailed && unsupportedSpecs.length === 0) {
           lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：🟢 點火通過（${elapsedSec}s｜輸出通過 ${verifiedNames.join('＋')} 收件核驗）`);
           probes.push({ participant: seat.participant, ok: true, status: 0, reason: null });
+        } else if (!seatFailed) {
+          const unsupportedText = unsupportedSpecs.map((u) => `${u.modeLabel}${u.reason}`).join('；');
+          const reason = `已通過 ${verifiedNames.join('＋')} 收件核驗；另${unsupportedText}`;
+          lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚪ 部分入口無法點火檢查（${elapsedSec}s｜${reason}）`);
+          probes.push({
+            participant: seat.participant,
+            ok: false,
+            unsupported: true,
+            partialOk: true,
+            status: 0,
+            reason,
+          });
         } else {
           const codeLabel = typeof seatFailed.status === 'number' ? `退 ${seatFailed.status}` : '未完成';
           lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：🔴 點火失敗（${elapsedSec}s｜${codeLabel}｜${seatFailed.reason}）`);
@@ -1267,4 +1478,4 @@ if (require.main === module) {
   void main();
 }
 
-module.exports = { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, runProbeCommand, summarizeProbeFailure, extractCommandSpec, defaultWhich, USAGE };
+module.exports = { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, runProbeCommand, summarizeProbeFailure, extractCommandSpec, detectUnsupportedProbeCommand, defaultWhich, USAGE };

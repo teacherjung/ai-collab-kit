@@ -14,7 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { gitEnv } = require('../tools/git-env.js');
-const { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, defaultWhich } = require('../tools/preflight.js');
+const { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, detectUnsupportedProbeCommand, defaultWhich } = require('../tools/preflight.js');
 const { runInCopy, unfilled } = require('./helpers/kit-copy.js');
 
 test('① parseArgs 與 extractCommandSpec：合法參數與壞參數分類', async () => {
@@ -111,12 +111,34 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
     assert.equal(defaultWhich('no-such-cli', { env: { PATH: binDir }, homedir: tmp }), null);
     assert.equal(defaultWhich(path.join(tmp, 'no-such-dir', 'gemini'), { env: { PATH: binDir }, homedir: tmp }), null, '帶明確路徑時只查該路徑，不拿 PATH 同名檔冒充');
 
+    // 後備目錄搜尋：CLI 不在 PATH 時，仍必須在 ~/.local/bin、~/.grok/bin、/opt/homebrew/bin、/usr/local/bin 找到
+    const localBinDir = path.join(tmp, '.local', 'bin');
+    fs.mkdirSync(localBinDir, { recursive: true });
+    const onlyLocalCli = path.join(localBinDir, 'only-local-cli');
+    fs.writeFileSync(onlyLocalCli, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(defaultWhich('only-local-cli', { env: { PATH: '' }, homedir: tmp }), onlyLocalCli, 'PATH 缺項時須命中 ~/.local/bin 後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js');
+    for (const fixedFallbackDir of ['/opt/homebrew/bin', '/usr/local/bin']) {
+      const targetBin = path.join(fixedFallbackDir, 'only-fallback-cli');
+      const fakeFs = {
+        constants: fs.constants,
+        statSync: (p) => {
+          if (p === targetBin) return { isFile: () => true };
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        },
+        accessSync: (p) => {
+          if (p !== targetBin) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        },
+      };
+      assert.equal(defaultWhich('only-fallback-cli', { env: { PATH: '' }, homedir: tmp, fsImpl: fakeFs }), targetBin, `PATH 缺項時須命中 ${fixedFallbackDir} 後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js`);
+    }
+
     const secretMarker = 'SUPER-SECRET-GROK-BEARER-DO-NOT-READ';
     const grokDir = path.join(tmp, '.grok');
     const grokBinDir = path.join(grokDir, 'bin');
     fs.mkdirSync(grokBinDir, { recursive: true });
     const grokFixedBin = path.join(grokBinDir, 'grok');
     fs.writeFileSync(grokFixedBin, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(defaultWhich('grok', { env: { PATH: '' }, homedir: tmp }), grokFixedBin, 'PATH 缺項時須命中 ~/.grok/bin 後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js');
     const authFile = path.join(grokDir, 'auth.json');
     fs.writeFileSync(authFile, JSON.stringify({ key: secretMarker }), { mode: 0o600 });
 
@@ -1406,6 +1428,163 @@ setTimeout(() => {
       assert.equal(ptyParsed.code, 0, `真 PTY（DO_RESIZE=${doResize}）退出碼必須為 0，不可誤判取消（實際 ${ptyParsed.code}）：${ptyParsed.out}`);
       assert.match(ptyParsed.out, /🟢 點火通過/u, `真 PTY（DO_RESIZE=${doResize}）應正常點火通過`);
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳本明確回報無法點火（不誤診登入失敗），不誤攔官方直接 CLI 並正確歸類 MODULE_NOT_FOUND', async () => {
+  // 1. 純函式分類：命中專案樹內包裝腳本，不誤攔官方 Claude／Codex／--grok-exec 與 inline node -e
+  for (const wrapperCmd of [
+    'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort} --review-tree {reviewTree} --out-file {outFile}',
+    'node {reviewTree}/scripts/gemini-review.js --model {model} --effort {effort} --review-tree {reviewTree} --out-file {outFile}',
+    'node {scanTree}/scripts/gemini-scan-native.js --model {model} --effort {effort} --scan-tree {scanTree} --out-file {outFile}',
+    'cd {reviewTree} && node scripts/grok-review.js --out-file {outFile}',
+    'cd {reviewTree} && ./scripts/custom-wrapper.sh --out {outFile}',
+    '"{reviewTree}/scripts/custom-wrapper.sh" --out {outFile}',
+    'node --no-warnings "{mutationCopy}/scripts/run.js"',
+    'node -r {reviewTree}/preload.js -e "console.log(1)"',
+    'node --import={reviewTree}/hook.mjs -e "console.log(1)"',
+  ]) {
+    const res = detectUnsupportedProbeCommand(wrapperCmd);
+    assert.equal(res.unsupported, true, `應辨識專案樹內包裝腳本為無法點火：${wrapperCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
+    assert.match(res.reason || '', /無法進行點火檢查/u);
+  }
+  for (const supportedCmd of [
+    'codex exec -m {model} -c model_reasoning_effort=\'"{effort}"\' -c approval_policy=\'"never"\' -s workspace-write -C {reviewTree} -o {outFile} - < {promptFile}',
+    'cd {reviewTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --setting-sources user,project --add-dir {mutationCopy} --allowedTools \'Read,Edit(/{mutationCopy}/**)\' --disallowedTools \'Write,Edit(/{reviewTree}/**)\' < /dev/null > {outFile}',
+    'cd {scanTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --disallowedTools \'Write,Edit(/{scanTree}/**)\' < /dev/null > {outFile}',
+    'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}',
+    'node -e "require(\'node:fs\').writeFileSync(process.argv[1], \'ok\')" {outFile}',
+  ]) {
+    const res = detectUnsupportedProbeCommand(supportedCmd);
+    assert.equal(res.unsupported, false, `不應誤攔支援點火的命令：${supportedCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
+  }
+
+  // 2. summarizeProbeFailure：MODULE_NOT_FOUND 明確歸類，不誤診為登入或連線失敗
+  const modErrSummary = summarizeProbeFailure(
+    { status: 1, stdout: '', stderr: "Error: Cannot find module '/private/tmp/ack-probe/tree/scripts/grok-review.js'\ncode: 'MODULE_NOT_FOUND'" },
+    '',
+    null,
+  );
+  assert.match(modErrSummary, /MODULE_NOT_FOUND/u);
+  assert.doesNotMatch(modErrSummary, /登入與連線狀態|\/private\/tmp/u);
+
+  // 3. probeSeats 端對端：以理財專案實際 Grok／Gemini 包裝腳本命令呼叫，須直接回報無法點火且零 spawn、不誤報登入失敗；
+  //    同時驗證混合座位（複審為包裝腳本、掃描為可點火入口）與官方 Claude 含 Edit(/{reviewTree}/**) 假 CLI 通過
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-wrapper-'));
+  try {
+    const binDir = path.join(tmp, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    // 建立假 claude 執行檔：依 prompt.md 裡要求的示範輸出原樣印到 stdout（模擬官方 claude -p ... > {outFile}）
+    const fakeClaude = path.join(binDir, 'claude');
+    fs.writeFileSync(
+      fakeClaude,
+      [
+        '#!/bin/sh',
+        'prompt="$2"',
+        'printf "%s\\n" "$prompt" | tail -n +2',
+      ].join('\n') + '\n',
+      { mode: 0o755 },
+    );
+    const fakeScanner = path.join(binDir, 'fake-scan-cli');
+    fs.writeFileSync(
+      fakeScanner,
+      [
+        '#!/bin/sh',
+        'prompt_file="$1"',
+        'out_file="$2"',
+        'tail -n +2 "$prompt_file" > "$out_file"',
+      ].join('\n') + '\n',
+      { mode: 0o755 },
+    );
+    const customEnv = { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH || '/usr/bin:/bin'}` };
+
+    const settings = {
+      platform: { project: 'example/finance' },
+      participants: [
+        { id: 'William', role: '裁示者（人）', account: 'owner' },
+        { id: 'Claude', role: 'AI 甲', account: 'owner' },
+        { id: 'Grok', role: 'AI 丙', account: 'owner' },
+        { id: 'Gemini', role: 'AI 丁', account: 'owner' },
+        { id: 'Mixed', role: 'AI 戊', account: 'owner' },
+      ],
+      reviewers: [
+        {
+          participant: 'Grok',
+          source: 'Grok CLI',
+          strongest: 'grok-4.7',
+          maxEffort: 'xhigh',
+          command: 'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort} --review-tree {reviewTree} --mutation-copy {mutationCopy} --prompt-file {promptFile} --out-file {outFile} --change {change} --project {project}',
+        },
+        {
+          participant: 'Gemini',
+          source: 'Gemini CLI',
+          strongest: 'gemini-3.1-pro-preview',
+          maxEffort: 'HIGH',
+          command: 'node {reviewTree}/scripts/gemini-review.js --model {model} --effort {effort} --review-tree {reviewTree} --mutation-copy {mutationCopy} --prompt-file {promptFile} --out-file {outFile} --change {change} --project {project}',
+        },
+        {
+          participant: 'Claude',
+          source: 'Claude CLI',
+          strongest: 'claude-opus-5-5',
+          maxEffort: 'max',
+          command: 'cd {reviewTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --add-dir {mutationCopy} --disallowedTools \'Write,Edit(/{reviewTree}/**)\' < /dev/null > {outFile}',
+        },
+        {
+          participant: 'Mixed',
+          source: 'Mixed CLI',
+          strongest: 'mix-1',
+          maxEffort: 'max',
+          command: 'node {reviewTree}/scripts/mixed-review.js --out-file {outFile}',
+        },
+      ],
+      scanner: {
+        participant: 'Mixed',
+        tool: 'Mixed 掃描',
+        source: 'Mixed CLI',
+        strongest: 'mix-1',
+        maxEffort: 'max',
+        command: 'fake-scan-cli {promptFile} {outFile}',
+      },
+    };
+
+    let spawnCalls = 0;
+    const trackingSpawn = (...args) => {
+      spawnCalls += 1;
+      return spawn(...args);
+    };
+
+    // (a) Grok 與 Gemini 皆為專案內包裝腳本：零 spawn、明確標示無法點火、不誤報登入失敗
+    const grokRes = await probeSeats(settings, { seatFilter: 'Grok', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    const geminiRes = await probeSeats(settings, { seatFilter: 'Gemini', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    assert.equal(spawnCalls, 0, '純專案包裝腳本座位不應真的啟動子行程碰壁；查 tools/preflight.js probeSeats，重跑 node --test tests/preflight.test.js');
+    for (const [label, res] of [['Grok', grokRes], ['Gemini', geminiRes]]) {
+      assert.equal(res.code, 0);
+      assert.equal(res.probes.length, 1);
+      assert.equal(res.probes[0].ok, false, `${label} 無法點火時不得假綠成 ok: true`);
+      assert.equal(res.probes[0].unsupported, true, `${label} 須標記 unsupported: true`);
+      assert.equal(res.probes[0].status, null);
+      const text = res.lines.join('\n');
+      assert.match(text, /⚪ 此入口無法點火檢查/u);
+      assert.doesNotMatch(text, /登入與連線狀態|🔴 點火失敗/u, `${label} 不可誤報為 CLI 登入或連線失敗`);
+    }
+
+    // (b) 混合座位（複審為包裝腳本、掃描為可點火入口）：只跑掃描 1 次，且不假綠為整席 ok: true
+    spawnCalls = 0;
+    const mixedRes = await probeSeats(settings, { seatFilter: 'Mixed', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    assert.equal(spawnCalls, 1, '混合座位應只點火可支援的掃描入口 1 次');
+    assert.equal(mixedRes.probes[0].ok, false);
+    assert.equal(mixedRes.probes[0].unsupported, true);
+    assert.equal(mixedRes.probes[0].partialOk, true);
+    assert.match(mixedRes.lines.join('\n'), /⚪ 部分入口無法點火檢查.*prepareScan.*無法進行點火檢查/u);
+
+    // (c) 官方 Claude 命令（帶 cd {reviewTree} 與 Edit(/{reviewTree}/**)）：不被誤攔，以假 CLI 跑通點火與收件核驗
+    spawnCalls = 0;
+    const claudeRes = await probeSeats(settings, { seatFilter: 'Claude', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    assert.equal(spawnCalls, 1);
+    assert.equal(claudeRes.probes[0].ok, true, `官方直接 CLI 命令應正常點火通過：${claudeRes.lines.join('\n')}`);
+    assert.match(claudeRes.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
