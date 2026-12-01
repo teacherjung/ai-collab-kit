@@ -178,159 +178,71 @@ function extractCommandSpec(command) {
   return { bin: null, usesGrokExec: false };
 }
 
-const SCRIPT_RUNNERS = new Set(['node', 'sh', 'bash', 'zsh', 'python', 'python3', 'deno', 'bun', 'tsx', 'ruby', 'perl']);
-const SCRATCH_TREE_VAR_RE = /^\{(?:reviewTree|scanTree|mutationCopy)\}(?:\/(.+))?$/u;
-const RELATIVE_SCRIPT_EXT_RE = /\.(?:[cm]?js|[cm]?ts|sh|bash|zsh|py|rb|pl)$/iu;
-
-/** 依引號邊界切開 shell 命令段（&&、||、;、換行），避免把引號內參數切斷。 */
-function splitShellSegments(command) {
-  const segments = [];
-  let cur = '';
-  let quote = '';
-  let escaped = false;
-  for (let i = 0; i < command.length; i += 1) {
-    const ch = command[i];
-    if (escaped) {
-      cur += ch;
-      escaped = false;
-      continue;
-    }
-    if (ch === '\\' && quote !== '\'') {
-      cur += ch;
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      if (ch === quote) quote = '';
-      cur += ch;
-      continue;
-    }
-    if (ch === '\'' || ch === '"') {
-      quote = ch;
-      cur += ch;
-      continue;
-    }
-    if (ch === ';' || ch === '\n') {
-      if (cur.trim()) segments.push(cur.trim());
-      cur = '';
-      continue;
-    }
-    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
-      if (cur.trim()) segments.push(cur.trim());
-      cur = '';
-      i += 1;
-      continue;
-    }
-    cur += ch;
-  }
-  if (cur.trim()) segments.push(cur.trim());
-  return segments;
-}
-
-/** 依引號邊界切開單一命令段的詞元並剝除外層引號。 */
-function tokenizeShellSegment(segment) {
-  const tokens = [];
-  let cur = '';
-  let quote = '';
-  let escaped = false;
-  let hasToken = false;
-  for (let i = 0; i < segment.length; i += 1) {
-    const ch = segment[i];
-    if (escaped) {
-      cur += ch;
-      escaped = false;
-      hasToken = true;
-      continue;
-    }
-    if (ch === '\\' && quote !== '\'') {
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      if (ch === quote) quote = '';
-      else cur += ch;
-      hasToken = true;
-      continue;
-    }
-    if (ch === '\'' || ch === '"') {
-      quote = ch;
-      hasToken = true;
-      continue;
-    }
-    if (/\s/u.test(ch)) {
-      if (hasToken) {
-        tokens.push(cur);
-        cur = '';
-        hasToken = false;
-      }
-      continue;
-    }
-    cur += ch;
-    hasToken = true;
-  }
-  if (hasToken) tokens.push(cur);
-  return tokens;
-}
+const MISSING_NODE_MODULE_RE = /Cannot find module '([^'\r\n]+)'/gu;
 
 /**
- * 檢查啟動樣板是否直接依賴專案樹（{reviewTree}／{scanTree}／{mutationCopy}）內的包裝腳本。
- * 空白點火樹僅有 README.md，靜態前檢僅涵蓋「無歧義的直接可執行檔」與「直譯器第一個參數即為腳本路徑（不帶前置旗標）」兩類；
- * 不代各直譯器剖析旗標或模組入口語意——凡帶旗標者（例如 python3 -m、node --conditions／--report-directory／--no-warnings）交由真實點火執行，
- * 若實際因缺檔失敗則由 summarizeProbeFailure 歸類（Node 缺失腳本歸類為 MODULE_NOT_FOUND），避免把選項值或被啟動程式的引數誤判為包裝腳本。
+ * 依點火子行程的執行結果判斷是否因空白點火樹缺少專案內 Node 模組／腳本而無法點火。
+ * 僅讀取退出狀態、stderr 與本次建立的點火樹根（字面與 realpath），不讀取命令字串。
+ * 須在暫存樹清除之前呼叫，以便核對目標路徑在磁碟上確實不存在。
  */
-function detectUnsupportedProbeCommand(command) {
-  const text = String(command || '').trim();
-  if (!text || text === UNSET) return { unsupported: false, scriptPath: null, reason: null };
-  const makeUnsupported = (scriptPath) => ({
-    unsupported: true,
-    scriptPath,
-    reason: `此入口依賴專案樹內包裝腳本（${scriptPath}），空白點火樹無法進行點火檢查；請改由該座位正式入口與專案考題驗證`,
-  });
-  const isScratchSubpath = (tok) => {
-    const m = SCRATCH_TREE_VAR_RE.exec(tok);
-    return Boolean(m && m[1] && m[1] !== 'README.md');
-  };
-  const isRelativeScratchScript = (tok) => (
-    Boolean(tok)
-    && !tok.startsWith('/')
-    && !tok.startsWith('{')
-    && tok !== 'README.md'
-    && tok !== './README.md'
-    && (tok.startsWith('./') || tok.startsWith('../') || tok.includes('/') || RELATIVE_SCRIPT_EXT_RE.test(tok))
-  );
-
-  let inScratchTreeDir = false;
-  for (const seg of splitShellSegments(text)) {
-    const tokens = tokenizeShellSegment(seg);
-    let idx = 0;
-    while (idx < tokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[idx]) || tokens[idx] === 'env')) {
-      idx += 1;
-    }
-    if (idx >= tokens.length) continue;
-    const exe = tokens[idx];
-    const exeBase = path.basename(exe);
-    if (exeBase === 'export') continue;
-    if (exeBase === 'cd') {
-      const target = tokens[idx + 1] || '';
-      inScratchTreeDir = SCRATCH_TREE_VAR_RE.test(target);
-      continue;
-    }
-    if (isScratchSubpath(exe)) return makeUnsupported(exe);
-    if (inScratchTreeDir && exe !== './README.md' && (exe.startsWith('./') || (exe.includes('/') && !exe.startsWith('/')))) {
-      return makeUnsupported(exe);
-    }
-    if (!SCRIPT_RUNNERS.has(exeBase)) continue;
-    const firstArg = tokens[idx + 1] || '';
-    // 不代直譯器剖析旗標與模組入口（例如 python3 -m、node --conditions／--report-directory）；
-    // 僅在無前置旗標且第一個參數明確為腳本路徑時靜態分類，其餘交由真實點火與執行期錯誤歸類處理。
-    if (!firstArg || firstArg.startsWith('-') || firstArg.startsWith('+') || /^(?:\d+)?[<>]/u.test(firstArg) || firstArg === '|' || firstArg === '&') {
-      continue;
-    }
-    if (isScratchSubpath(firstArg) || (inScratchTreeDir && isRelativeScratchScript(firstArg))) {
-      return makeUnsupported(firstArg);
-    }
+function detectMissingScratchTreeModule(runRes, scratchRoots = [], { fsImpl = fs } = {}) {
+  const none = { unsupported: false, relPath: null, reason: null };
+  if (!runRes || runRes.error || runRes.cancelled || runRes.signal || runRes.timedOut || runRes.cleanupFailed) {
+    return none;
   }
-  return { unsupported: false, scriptPath: null, reason: null };
+  if (typeof runRes.status !== 'number' || runRes.status === 0) {
+    return none;
+  }
+  const stderr = typeof runRes.stderr === 'string' ? runRes.stderr : '';
+  if (!stderr) return none;
+
+  const candidateRoots = [];
+  const addRoot = (dir) => {
+    if (!dir || typeof dir !== 'string') return;
+    const norm = path.resolve(dir);
+    if (!candidateRoots.includes(norm)) candidateRoots.push(norm);
+    if (typeof fsImpl.realpathSync === 'function') {
+      try {
+        const real = path.resolve(fsImpl.realpathSync(norm));
+        if (real && !candidateRoots.includes(real)) candidateRoots.push(real);
+      } catch { /* 樹根不存在或無法展開時保留字面根 */ }
+    }
+  };
+  for (const root of Array.isArray(scratchRoots) ? scratchRoots : []) addRoot(root);
+  if (!candidateRoots.length) return none;
+
+  for (const match of stderr.matchAll(MISSING_NODE_MODULE_RE)) {
+    const rawTarget = match[1];
+    if (!rawTarget || !path.isAbsolute(rawTarget)) continue;
+    const normTarget = path.resolve(rawTarget);
+    let matchedRel = null;
+    for (const rootPath of candidateRoots) {
+      const rootPrefix = rootPath.endsWith(path.sep) ? rootPath : `${rootPath}${path.sep}`;
+      if (!normTarget.startsWith(rootPrefix)) continue;
+      const rel = normTarget.slice(rootPrefix.length);
+      if (rel) {
+        matchedRel = rel;
+        break;
+      }
+    }
+    if (!matchedRel) continue;
+    let missingOnDisk = false;
+    try {
+      fsImpl.lstatSync(normTarget);
+    } catch (err) {
+      if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+        missingOnDisk = true;
+      }
+    }
+    if (!missingOnDisk) continue;
+    const displayRel = matchedRel.split(path.sep).join('/');
+    return {
+      unsupported: true,
+      relPath: displayRel,
+      reason: `此入口依賴專案樹內包裝腳本（${displayRel}），空白點火樹無法進行點火檢查；請改由該座位正式入口與專案考題驗證`,
+    };
+  }
+  return none;
 }
 
 /** 收集設定裡登記的 reviewers 與 scanner 座位清單。 */
@@ -1011,32 +923,8 @@ async function probeSeats(settings = {}, {
             model: seat.model,
             effort: seat.effort,
           }];
-      const supportedSpecs = [];
-      const unsupportedSpecs = [];
-      for (const spec of specsToRun) {
-        const rawTemplate = String(spec.command || '');
-        const isScanSpec = spec.mode === 'scan' || /--mode\s+scan\b/u.test(rawTemplate);
-        const modeLabel = specsToRun.length > 1 ? `［${isScanSpec ? '掃描' : '複審'}］` : '';
-        const unsupportedCheck = detectUnsupportedProbeCommand(rawTemplate);
-        if (unsupportedCheck.unsupported) {
-          unsupportedSpecs.push({ spec, modeLabel, reason: unsupportedCheck.reason });
-        } else {
-          supportedSpecs.push({ spec, modeLabel });
-        }
-      }
-      if (supportedSpecs.length === 0) {
-        const reason = unsupportedSpecs.map((u) => `${u.modeLabel}${u.reason}`).join('；');
-        lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚪ 此入口無法點火檢查（${reason}）`);
-        probes.push({
-          participant: seat.participant,
-          ok: false,
-          unsupported: true,
-          status: null,
-          reason,
-        });
-        continue;
-      }
-      const probeRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `ack-probe-${seat.participant.toLowerCase()}-`)));
+      const probeRootRaw = fs.mkdtempSync(path.join(os.tmpdir(), `ack-probe-${seat.participant.toLowerCase()}-`));
+      const probeRoot = fs.realpathSync(probeRootRaw);
       const reviewTree = path.join(probeRoot, 'tree');
       const mutationCopy = path.join(probeRoot, 'mutation');
       const promptFile = path.join(probeRoot, 'prompt.md');
@@ -1115,16 +1003,27 @@ async function probeSeats(settings = {}, {
           continue;
         }
         const headShort = headSha.slice(0, 7);
+        const scratchRoots = [];
+        for (const dir of [reviewTree, mutationCopy, path.join(probeRootRaw, 'tree'), path.join(probeRootRaw, 'mutation')]) {
+          const norm = path.resolve(dir);
+          if (!scratchRoots.includes(norm)) scratchRoots.push(norm);
+          try {
+            const real = path.resolve(fs.realpathSync(norm));
+            if (real && !scratchRoots.includes(real)) scratchRoots.push(real);
+          } catch { /* ignore */ }
+        }
 
         const metaPayload = JSON.stringify({ base: headSha, head: headSha, root: reviewTree });
         fs.writeFileSync(path.join(probeRoot, 'launch.json'), metaPayload);
         fs.writeFileSync(path.join(probeRoot, 'scan.json'), metaPayload);
 
         const verifiedNames = [];
+        const unsupportedSpecs = [];
         let seatFailed = null;
-        for (const { spec, modeLabel } of supportedSpecs) {
+        for (const spec of specsToRun) {
           const rawTemplate = String(spec.command || '');
           const isScanProbe = spec.mode === 'scan' || /--mode\s+scan\b/u.test(rawTemplate);
+          const modeLabel = specsToRun.length > 1 ? `［${isScanProbe ? '掃描' : '複審'}］` : '';
           const specSource = filled(spec.source) ? spec.source : seat.source;
           const specModel = filled(spec.model) ? spec.model : seat.model;
           const specEffort = filled(spec.effort) ? spec.effort : seat.effort;
@@ -1224,6 +1123,12 @@ async function probeSeats(settings = {}, {
           }
 
           if (!verdictOk) {
+            const missingScratch = detectMissingScratchTreeModule(effectiveRunRes, scratchRoots);
+            if (missingScratch.unsupported) {
+              unsupportedSpecs.push({ modeLabel, relPath: missingScratch.relPath, reason: missingScratch.reason });
+              if (shouldBreak) break;
+              continue;
+            }
             const baseReason = summarizeProbeFailure(effectiveRunRes, rawOut, verdictErr);
             seatFailed = {
               status: effectiveRunRes ? effectiveRunRes.status : null,
@@ -1238,10 +1143,30 @@ async function probeSeats(settings = {}, {
         }
 
         const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
-        if (!seatFailed && unsupportedSpecs.length === 0) {
+        if (seatFailed) {
+          const codeLabel = typeof seatFailed.status === 'number' ? `退 ${seatFailed.status}` : '未完成';
+          lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：🔴 點火失敗（${elapsedSec}s｜${codeLabel}｜${seatFailed.reason}）`);
+          probes.push({
+            participant: seat.participant,
+            ok: false,
+            status: seatFailed.status,
+            reason: seatFailed.reason,
+            ...(seatFailed.cleanupFailed ? { cleanupFailed: true, probeRoot } : {}),
+          });
+        } else if (unsupportedSpecs.length === 0) {
           lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：🟢 點火通過（${elapsedSec}s｜輸出通過 ${verifiedNames.join('＋')} 收件核驗）`);
           probes.push({ participant: seat.participant, ok: true, status: 0, reason: null });
-        } else if (!seatFailed) {
+        } else if (verifiedNames.length === 0) {
+          const reason = unsupportedSpecs.map((u) => `${u.modeLabel}${u.reason}`).join('；');
+          lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚪ 此入口無法點火檢查（${elapsedSec}s｜${reason}）`);
+          probes.push({
+            participant: seat.participant,
+            ok: false,
+            unsupported: true,
+            status: null,
+            reason,
+          });
+        } else {
           const unsupportedText = unsupportedSpecs.map((u) => `${u.modeLabel}${u.reason}`).join('；');
           const reason = `已通過 ${verifiedNames.join('＋')} 收件核驗；另${unsupportedText}`;
           lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚪ 部分入口無法點火檢查（${elapsedSec}s｜${reason}）`);
@@ -1252,16 +1177,6 @@ async function probeSeats(settings = {}, {
             partialOk: true,
             status: 0,
             reason,
-          });
-        } else {
-          const codeLabel = typeof seatFailed.status === 'number' ? `退 ${seatFailed.status}` : '未完成';
-          lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：🔴 點火失敗（${elapsedSec}s｜${codeLabel}｜${seatFailed.reason}）`);
-          probes.push({
-            participant: seat.participant,
-            ok: false,
-            status: seatFailed.status,
-            reason: seatFailed.reason,
-            ...(seatFailed.cleanupFailed ? { cleanupFailed: true, probeRoot } : {}),
           });
         }
       } catch (e) {
@@ -1461,4 +1376,4 @@ if (require.main === module) {
   void main();
 }
 
-module.exports = { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, runProbeCommand, summarizeProbeFailure, extractCommandSpec, detectUnsupportedProbeCommand, defaultWhich, USAGE };
+module.exports = { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, runProbeCommand, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich, USAGE };

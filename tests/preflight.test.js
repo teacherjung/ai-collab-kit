@@ -14,7 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { gitEnv } = require('../tools/git-env.js');
-const { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, detectUnsupportedProbeCommand, defaultWhich } = require('../tools/preflight.js');
+const { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich } = require('../tools/preflight.js');
 const { runInCopy, unfilled } = require('./helpers/kit-copy.js');
 
 test('① parseArgs 與 extractCommandSpec：合法參數與壞參數分類', async () => {
@@ -1453,73 +1453,120 @@ setTimeout(() => {
   }
 });
 
-test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳本明確回報無法點火（不誤診登入失敗），不誤攔官方直接 CLI 並正確歸類 MODULE_NOT_FOUND', async () => {
-  // 1. 純函式分類：僅靜態攔截無歧義的直接可執行檔與無前置旗標之直譯器首參數腳本；
-  //    凡帶直譯器旗標或模組入口（含 python3 -m、node --conditions／--report-directory／--no-warnings）皆不靜態猜測，交由真實點火處理
-  for (const wrapperCmd of [
-    'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort} --review-tree {reviewTree} --out-file {outFile}',
-    'node {reviewTree}/scripts/gemini-review.js --model {model} --effort {effort} --review-tree {reviewTree} --out-file {outFile}',
-    'node {scanTree}/scripts/gemini-scan-native.js --model {model} --effort {effort} --scan-tree {scanTree} --out-file {outFile}',
-    'cd {reviewTree} && node scripts/grok-review.js --out-file {outFile}',
-    'cd {reviewTree} && ./scripts/custom-wrapper.sh --out {outFile}',
-    '"{reviewTree}/scripts/custom-wrapper.sh" --out {outFile}',
-  ]) {
-    const res = detectUnsupportedProbeCommand(wrapperCmd);
-    assert.equal(res.unsupported, true, `應辨識專案樹內包裝腳本為無法點火：${wrapperCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
-    assert.match(res.reason || '', /無法進行點火檢查/u);
-  }
-  for (const supportedCmd of [
-    'codex exec -m {model} -c model_reasoning_effort=\'"{effort}"\' -c approval_policy=\'"never"\' -s workspace-write -C {reviewTree} -o {outFile} - < {promptFile}',
-    'cd {reviewTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --setting-sources user,project --add-dir {mutationCopy} --allowedTools \'Read,Edit(/{mutationCopy}/**)\' --disallowedTools \'Write,Edit(/{reviewTree}/**)\' < /dev/null > {outFile}',
-    'cd {scanTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --disallowedTools \'Write,Edit(/{scanTree}/**)\' < /dev/null > {outFile}',
-    'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}',
-    'node -e "require(\'node:fs\').writeFileSync(process.argv[1], \'ok\')" {outFile}',
-    'cd {reviewTree} && node /abs/cli.js ./output.json {promptFile} {outFile}',
-    'cd {reviewTree} && node --conditions production /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node --conditions=production /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node -C production /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node --input-type module -e "import fs from \'node:fs\';console.log(1)" {promptFile} {outFile}',
-    'cd {reviewTree} && node --input-type=module -e "import fs from \'node:fs\';console.log(1)" {promptFile} {outFile}',
-    'cd {reviewTree} && node --report-directory ./reports /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node --report-directory=./reports /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node --report-filename reports/report.json /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node --report-filename=reports/report.json /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node --env-file-if-exists ./.missing-env /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node --trace-event-file-pattern ./trace.log /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && node --eval="console.log(1)" scripts/arg.js {outFile}',
-    'cd {reviewTree} && node --no-warnings /abs/cli.js scripts/arg.js {outFile}',
-    'cd {reviewTree} && node --no-warnings {reviewTree}/scripts/missing.js {outFile}',
-    'cd {reviewTree} && node -r node:fs -e "console.log(1)" {promptFile} {outFile}',
-    'cd {reviewTree} && node -r dotenv/config /abs/cli.js {promptFile} {outFile}',
-    'cd {reviewTree} && sh -C /abs/cli.sh scripts/arg.sh {outFile}',
-    'cd {reviewTree} && python3 -m audit_python_cli hello {promptFile} {outFile}',
-    'cd {reviewTree} && python3 -m audit_python_cli ./output.json {promptFile} {outFile}',
-    'cd {reviewTree} && python3 -m audit_python_cli "Answer with output/result.json" {promptFile} {outFile}',
-  ]) {
-    const res = detectUnsupportedProbeCommand(supportedCmd);
-    assert.equal(res.unsupported, false, `不應靜態攔截合法或帶旗標的命令：${supportedCmd}；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
-  }
-
-  // 2. summarizeProbeFailure：MODULE_NOT_FOUND 明確歸類，不誤診為登入或連線失敗
-  const modErrSummary = summarizeProbeFailure(
-    { status: 1, stdout: '', stderr: "Error: Cannot find module '/private/tmp/ack-probe/tree/scripts/grok-review.js'\ncode: 'MODULE_NOT_FOUND'" },
-    '',
-    null,
-  );
-  assert.match(modErrSummary, /MODULE_NOT_FOUND/u);
-  assert.doesNotMatch(modErrSummary, /登入與連線狀態|\/private\/tmp/u);
-
-  // 3. probeSeats 端對端：驗證無前置旗標專案包裝腳本零 spawn、混合座位、官方 Claude、帶旗標 Node 選項、
-  //    Python -m 模組入口（普通字串／路徑型引數／含斜線提示），以及帶旗標缺檔腳本於執行期歸類 MODULE_NOT_FOUND
-  const pythonBin = defaultWhich('python3');
-  assert.ok(pythonBin, '測試環境應具備 python3 以執行 Python -m 模組入口點火驗證');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-wrapper-'));
+test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白點火樹內缺失 Node 腳本（零靜態否決、🔴 > ⚪ > 🟢、全回歸與反例）', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-runtime-'));
   try {
+    // 1. 純函式單元驗證：只看退出碼／錯誤狀態／stderr／樹根（字面與 realpath）與磁碟是否存在，絕不看命令字串
+    const realRoot = path.join(tmp, 'real-tree');
+    const linkRoot = path.join(tmp, 'link-tree');
+    fs.mkdirSync(realRoot, { recursive: true });
+    fs.writeFileSync(path.join(realRoot, 'README.md'), 'probe\n');
+    fs.symlinkSync(realRoot, linkRoot);
+    const realRootResolved = fs.realpathSync(realRoot);
+
+    // 正例：CJS、ESM（含 imported from）、symlink 字面／realpath 互換、樹內 .. 正規化、多筆訊息（首筆裸模組＋次筆樹內缺檔）
+    const cjsOk = detectMissingScratchTreeModule(
+      { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/scripts/grok-review.js'\ncode: 'MODULE_NOT_FOUND'\n` },
+      [realRoot],
+    );
+    assert.equal(cjsOk.unsupported, true);
+    assert.equal(cjsOk.relPath, 'scripts/grok-review.js');
+    assert.match(cjsOk.reason, /scripts\/grok-review\.js/u);
+    assert.equal(cjsOk.reason.includes(realRootResolved), false, '⚪ 僅顯示相對樹根路徑，不得外洩絕對路徑');
+
+    const esmOk = detectMissingScratchTreeModule(
+      { status: 1, stderr: `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${realRootResolved}/scripts/esm.mjs' imported from ${realRootResolved}/[eval1]\n` },
+      [realRoot],
+    );
+    assert.equal(esmOk.unsupported, true);
+    assert.equal(esmOk.relPath, 'scripts/esm.mjs');
+
+    const symlinkLiteralHit = detectMissingScratchTreeModule(
+      { status: 1, stderr: `Error: Cannot find module '${linkRoot}/scripts/via-link.js'\n` },
+      [linkRoot],
+    );
+    assert.equal(symlinkLiteralHit.unsupported, true);
+    assert.equal(symlinkLiteralHit.relPath, 'scripts/via-link.js');
+
+    const symlinkRealHit = detectMissingScratchTreeModule(
+      { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/scripts/via-real.js'\n` },
+      [linkRoot],
+    );
+    assert.equal(symlinkRealHit.unsupported, true);
+    assert.equal(symlinkRealHit.relPath, 'scripts/via-real.js');
+
+    const normInsideOk = detectMissingScratchTreeModule(
+      { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/a/../scripts/nested.js'\n` },
+      [realRoot],
+    );
+    assert.equal(normInsideOk.unsupported, true);
+    assert.equal(normInsideOk.relPath, 'scripts/nested.js');
+
+    const multiEntryOk = detectMissingScratchTreeModule(
+      { status: 1, stderr: `Error: Cannot find module 'bare-pkg'\nError: Cannot find module '${realRootResolved}/scripts/second.js'\n` },
+      [realRoot],
+    );
+    assert.equal(multiEntryOk.unsupported, true);
+    assert.equal(multiEntryOk.relPath, 'scripts/second.js');
+
+    // 反例：缺任一條件皆須回 unsupported: false（維持 🔴 或既有路徑）
+    const negativeCases = [
+      ['退出 0', { status: 0, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['退出碼 null', { status: null, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['逾時 ETIMEDOUT', { status: 1, error: Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }), stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['訊號終止', { status: 1, signal: 'SIGKILL', stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['取消執行', { status: 1, cancelled: true, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['裸模組名＋Require stack 樹內路徑', { status: 1, stderr: `Error: Cannot find module 'no-such-pkg'\nRequire stack:\n- ${realRootResolved}/README.md` }],
+      ['裸模組名＋ESM imported from 樹內路徑', { status: 1, stderr: `Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'no-such-pkg' imported from ${realRootResolved}/README.md` }],
+      ['相對路徑', { status: 1, stderr: "Error: Cannot find module './scripts/x.js'" }],
+      ['可解析至樹內的相對路徑', { status: 1, stderr: `Error: Cannot find module '${path.relative(process.cwd(), path.join(realRootResolved, 'scripts', 'rel-into-root.js'))}'` }],
+      ['樹外絕對路徑＋ESM imported from 樹內', { status: 1, stderr: `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${tmp}/outside.mjs' imported from ${realRootResolved}/README.md` }],
+      ['兄弟目錄前綴', { status: 1, stderr: `Error: Cannot find module '${realRootResolved}-x/scripts/a.js'` }],
+      ['.. 逃出樹根', { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/../escape.js'` }],
+      ['多層 .. 逃出樹根', { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/scripts/../../escape.js'` }],
+      ['指向樹根本身', { status: 1, stderr: `Error: Cannot find module '${realRootResolved}'` }],
+      ['樹內檔案實際存在於磁碟', { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/README.md'` }],
+      ['只出現在 stdout（stderr 空）', { status: 1, stdout: `Error: Cannot find module '${realRootResolved}/scripts/x.js'`, stderr: '' }],
+      ['sh 127 非 Node 簽章', { status: 127, stderr: `/bin/sh: ${realRootResolved}/scripts/x.sh: No such file or directory` }],
+      ['Python can\'t open file 非 Node 簽章', { status: 2, stderr: `python3: can't open file '${realRootResolved}/scripts/x.py': [Errno 2] No such file or directory` }],
+    ];
+    for (const [label, resObj] of negativeCases) {
+      const got = detectMissingScratchTreeModule(resObj, [realRoot]);
+      assert.equal(got.unsupported, false, `反例「${label}」不得誤判為 ⚪；查 tools/preflight.js detectMissingScratchTreeModule，重跑 node --test tests/preflight.test.js`);
+    }
+    const eaccesFs = {
+      realpathSync: (p) => fs.realpathSync(p),
+      lstatSync: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); },
+    };
+    assert.equal(
+      detectMissingScratchTreeModule(
+        { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` },
+        [realRoot],
+        { fsImpl: eaccesFs },
+      ).unsupported,
+      false,
+      '無法確認檔案不存在（EACCES）時不得歸類 ⚪',
+    );
+
+    // 2. summarizeProbeFailure：樹外／裸模組名／相對路徑之 Cannot find module 歸類為 MODULE_NOT_FOUND，不外洩路徑也不誤診登入失敗
+    const modErrSummary = summarizeProbeFailure(
+      { status: 1, stdout: '', stderr: "Error: Cannot find module '/private/tmp/ack-probe/outside/cli.js'\ncode: 'MODULE_NOT_FOUND'" },
+      '',
+      null,
+    );
+    assert.match(modErrSummary, /MODULE_NOT_FOUND/u);
+    assert.doesNotMatch(modErrSummary, /登入與連線狀態|\/private\/tmp/u);
+
+    // 3. probeSeats 真實 /bin/sh -c 端對端驗證
+    const pythonBin = defaultWhich('python3');
+    assert.ok(pythonBin, '測試環境應具備 python3 以執行 Python -m 模組入口點火驗證');
     const binDir = path.join(tmp, 'bin');
     const pyModDir = path.join(tmp, 'pymods');
+    const auditCliDir = path.join(tmp, 'audit-cli-dir');
     fs.mkdirSync(binDir, { recursive: true });
     fs.mkdirSync(pyModDir, { recursive: true });
-    // 建立假 claude 執行檔：依 prompt.md 裡要求的示範輸出原樣印到 stdout（模擬官方 claude -p ... > {outFile}）
+    fs.mkdirSync(auditCliDir, { recursive: true });
+
     const fakeClaude = path.join(binDir, 'claude');
     fs.writeFileSync(
       fakeClaude,
@@ -1541,13 +1588,31 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
       ].join('\n') + '\n',
       { mode: 0o755 },
     );
-    const fakeNodeCli = path.join(tmp, 'fake-node-cli.cjs');
+    const fakeNodeCli = path.join(auditCliDir, 'fake-node-cli.cjs');
     fs.writeFileSync(
       fakeNodeCli,
       [
         "const fs = require('node:fs');",
         "const lines = fs.readFileSync(process.argv[2], 'utf8').split('\\n').slice(1).join('\\n');",
         'fs.writeFileSync(process.argv[3], lines);',
+      ].join('\n') + '\n',
+    );
+    const noisyOkCli = path.join(auditCliDir, 'noisy-ok-cli.cjs');
+    fs.writeFileSync(
+      noisyOkCli,
+      [
+        "const fs = require('node:fs');",
+        "process.stderr.write(`Error: Cannot find module '${process.cwd()}/scripts/ignored-on-zero.js'\\n`);",
+        "const lines = fs.readFileSync(process.argv[2], 'utf8').split('\\n').slice(1).join('\\n');",
+        'fs.writeFileSync(process.argv[3], lines);',
+      ].join('\n') + '\n',
+    );
+    const timeoutWithMissingStderrCli = path.join(auditCliDir, 'timeout-stderr-cli.cjs');
+    fs.writeFileSync(
+      timeoutWithMissingStderrCli,
+      [
+        "process.stderr.write(`Error: Cannot find module '${process.cwd()}/scripts/never-white-on-timeout.js'\\n`);",
+        'setTimeout(() => process.exit(1), 5000);',
       ].join('\n') + '\n',
     );
     const fakePyMod = path.join(pyModDir, 'audit_python_cli.py');
@@ -1562,163 +1627,84 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
         '    f.write(body)',
       ].join('\n') + '\n',
     );
+    const outsideMissingPath = path.join(tmp, 'outside-missing-cli.js');
     const customEnv = {
       ...process.env,
       PATH: `${binDir}${path.delimiter}${process.env.PATH || '/usr/bin:/bin'}`,
       PYTHONPATH: pyModDir,
       PYTHONDONTWRITEBYTECODE: '1',
+      AUDIT_CLI_DIR: auditCliDir,
     };
 
+    const mkReviewer = (participant, command, source = 'Node CLI') => ({
+      participant,
+      source,
+      strongest: 'm1',
+      maxEffort: 'max',
+      command,
+    });
+    const seatSpecs = [
+      // r1–r4 曾被靜態誤拒與官方入口（全部必須實跑 1 次並 🟢 通過）
+      mkReviewer('Claude', 'cd {reviewTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --add-dir {mutationCopy} --disallowedTools \'Write,Edit(/{reviewTree}/**)\' < /dev/null > {outFile}', 'Claude CLI'),
+      mkReviewer('NodeCondSpace', `cd {reviewTree} && node --conditions production ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('NodeCondEq', `cd {reviewTree} && node --conditions=production ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('NodeCondShort', `cd {reviewTree} && node -C production ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('NodeInlineEsm', 'cd {reviewTree} && node --input-type module -e "import fs from \'node:fs\';fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1],\'utf8\').split(\'\\n\').slice(1).join(\'\\n\'))" {promptFile} {outFile}'),
+      mkReviewer('NodeReportDirSpace', `cd {reviewTree} && node --report-directory ./reports ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('NodeReportDirEq', `cd {reviewTree} && node --report-directory=./reports ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('NodeReportFileSpace', `cd {reviewTree} && node --report-filename reports/report.json ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('NodeReportFileEq', `cd {reviewTree} && node --report-filename=reports/report.json ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('NodeEnvOptional', `cd {reviewTree} && node --env-file-if-exists ./.missing-env ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('NodeUnlistedPathFlag', `cd {reviewTree} && node --trace-event-file-pattern ./trace.log ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`),
+      mkReviewer('PyModPlain', 'cd {reviewTree} && python3 -m audit_python_cli hello {promptFile} {outFile}', 'Python CLI'),
+      mkReviewer('PyModRelPath', 'cd {reviewTree} && python3 -m audit_python_cli ./output.json {promptFile} {outFile}', 'Python CLI'),
+      mkReviewer('PyModSlashPrompt', 'cd {reviewTree} && python3 -m audit_python_cli "Answer with output/result.json" {promptFile} {outFile}', 'Python CLI'),
+      mkReviewer('EnvVarPath', 'cd {reviewTree} && node "$AUDIT_CLI_DIR/fake-node-cli.cjs" {promptFile} {outFile}'),
+      mkReviewer('EnvVarBracesPath', 'cd {reviewTree} && node "${AUDIT_CLI_DIR}/fake-node-cli.cjs" {promptFile} {outFile}'),
+      mkReviewer('FallbackPrimaryOk', `cd {reviewTree} && node ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile} || node {reviewTree}/scripts/missing.js`),
+      mkReviewer('ExitZeroNoisyStderr', `cd {reviewTree} && node ${JSON.stringify(noisyOkCli)} {promptFile} {outFile}`),
+      // ⚪ 正例
+      mkReviewer('Grok', 'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort} --review-tree {reviewTree} --mutation-copy {mutationCopy} --prompt-file {promptFile} --out-file {outFile} --change {change} --project {project}', 'Grok CLI'),
+      mkReviewer('Gemini', 'node {reviewTree}/scripts/gemini-review.js --model {model} --effort {effort} --review-tree {reviewTree} --mutation-copy {mutationCopy} --prompt-file {promptFile} --out-file {outFile} --change {change} --project {project}', 'Gemini CLI'),
+      mkReviewer('RelNodeWrapper', 'cd {reviewTree} && node scripts/x.js --out-file {outFile}'),
+      mkReviewer('EsmMissingWrapper', 'cd {reviewTree} && node --input-type=module -e "await import(\'./scripts/esm-missing.mjs\')"'),
+      mkReviewer('FallbackPrimaryFail', 'cd {reviewTree} && node -e "process.exit(1)" || node {reviewTree}/scripts/fallback-missing.js'),
+      mkReviewer('MixedOk', 'node {reviewTree}/scripts/mixed-review.js --out-file {outFile}', 'Mixed CLI'),
+      mkReviewer('MixedFail', 'node {reviewTree}/scripts/mixed-review.js --out-file {outFile}', 'Mixed CLI'),
+      // 🔴 反例
+      mkReviewer('OutsideMissing', `node ${JSON.stringify(outsideMissingPath)} {outFile}`),
+      mkReviewer('BarePkgMissing', 'node -e "require(\'no-such-bare-pkg-xyz\')"'),
+      mkReviewer('ExistingInsideTree', 'cd {reviewTree} && node -e "process.stderr.write(\'Error: Cannot find module \\\'\' + process.cwd() + \'/README.md\\\'\\n\'); process.exit(1)"'),
+      mkReviewer('SiblingPrefix', 'cd {reviewTree} && node -e "process.stderr.write(\'Error: Cannot find module \\\'\' + process.cwd() + \'-x/scripts/a.js\\\'\\n\'); process.exit(1)"'),
+      mkReviewer('DotDotEscape', 'cd {reviewTree} && node -e "process.stderr.write(\'Error: Cannot find module \\\'\' + process.cwd() + \'/../escape.js\\\'\\n\'); process.exit(1)"'),
+      mkReviewer('TimeoutMissingStderr', `cd {reviewTree} && node ${JSON.stringify(timeoutWithMissingStderrCli)}`),
+    ];
+    const baseParticipants = [
+      { id: 'William', role: '裁示者（人）', account: 'owner' },
+      ...seatSpecs.map((r) => ({ id: r.participant, role: `AI ${r.participant}`, account: 'owner' })),
+    ];
     const settings = {
       platform: { project: 'example/finance' },
-      participants: [
-        { id: 'William', role: '裁示者（人）', account: 'owner' },
-        { id: 'Claude', role: 'AI 甲', account: 'owner' },
-        { id: 'Grok', role: 'AI 丙', account: 'owner' },
-        { id: 'Gemini', role: 'AI 丁', account: 'owner' },
-        { id: 'Mixed', role: 'AI 戊', account: 'owner' },
-        { id: 'NodeCondSpace', role: 'AI 己', account: 'owner' },
-        { id: 'NodeCondEq', role: 'AI 庚', account: 'owner' },
-        { id: 'NodeInlineEsm', role: 'AI 辛', account: 'owner' },
-        { id: 'NodeReportDirSpace', role: 'AI 壬', account: 'owner' },
-        { id: 'NodeReportDirEq', role: 'AI 癸', account: 'owner' },
-        { id: 'NodeReportFileSpace', role: 'AI 子', account: 'owner' },
-        { id: 'NodeReportFileEq', role: 'AI 丑', account: 'owner' },
-        { id: 'NodeEnvOptional', role: 'AI 寅', account: 'owner' },
-        { id: 'NodeUnlistedPathFlag', role: 'AI 卯', account: 'owner' },
-        { id: 'PyModPlain', role: 'AI 辰', account: 'owner' },
-        { id: 'PyModRelPath', role: 'AI 巳', account: 'owner' },
-        { id: 'PyModSlashPrompt', role: 'AI 午', account: 'owner' },
-        { id: 'NodeFlaggedMissing', role: 'AI 未', account: 'owner' },
-      ],
-      reviewers: [
-        {
-          participant: 'Grok',
-          source: 'Grok CLI',
-          strongest: 'grok-4.7',
-          maxEffort: 'xhigh',
-          command: 'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort} --review-tree {reviewTree} --mutation-copy {mutationCopy} --prompt-file {promptFile} --out-file {outFile} --change {change} --project {project}',
-        },
-        {
-          participant: 'Gemini',
-          source: 'Gemini CLI',
-          strongest: 'gemini-3.1-pro-preview',
-          maxEffort: 'HIGH',
-          command: 'node {reviewTree}/scripts/gemini-review.js --model {model} --effort {effort} --review-tree {reviewTree} --mutation-copy {mutationCopy} --prompt-file {promptFile} --out-file {outFile} --change {change} --project {project}',
-        },
-        {
-          participant: 'Claude',
-          source: 'Claude CLI',
-          strongest: 'claude-opus-5-5',
-          maxEffort: 'max',
-          command: 'cd {reviewTree} && claude -p "$(cat {promptFile})" --model {model} --effort {effort} --permission-mode dontAsk --add-dir {mutationCopy} --disallowedTools \'Write,Edit(/{reviewTree}/**)\' < /dev/null > {outFile}',
-        },
-        {
-          participant: 'Mixed',
-          source: 'Mixed CLI',
-          strongest: 'mix-1',
-          maxEffort: 'max',
-          command: 'node {reviewTree}/scripts/mixed-review.js --out-file {outFile}',
-        },
-        {
-          participant: 'NodeCondSpace',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: `cd {reviewTree} && node --conditions production ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
-        },
-        {
-          participant: 'NodeCondEq',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: `cd {reviewTree} && node --conditions=production ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
-        },
-        {
-          participant: 'NodeInlineEsm',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: 'cd {reviewTree} && node --input-type module -e "import fs from \'node:fs\';fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1],\'utf8\').split(\'\\n\').slice(1).join(\'\\n\'))" {promptFile} {outFile}',
-        },
-        {
-          participant: 'NodeReportDirSpace',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: `cd {reviewTree} && node --report-directory ./reports ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
-        },
-        {
-          participant: 'NodeReportDirEq',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: `cd {reviewTree} && node --report-directory=./reports ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
-        },
-        {
-          participant: 'NodeReportFileSpace',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: `cd {reviewTree} && node --report-filename reports/report.json ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
-        },
-        {
-          participant: 'NodeReportFileEq',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: `cd {reviewTree} && node --report-filename=reports/report.json ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
-        },
-        {
-          participant: 'NodeEnvOptional',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: `cd {reviewTree} && node --env-file-if-exists ./.missing-env ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
-        },
-        {
-          participant: 'NodeUnlistedPathFlag',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: `cd {reviewTree} && node --trace-event-file-pattern ./trace.log ${JSON.stringify(fakeNodeCli)} {promptFile} {outFile}`,
-        },
-        {
-          participant: 'PyModPlain',
-          source: 'Python CLI',
-          strongest: 'py-1',
-          maxEffort: 'max',
-          command: 'cd {reviewTree} && python3 -m audit_python_cli hello {promptFile} {outFile}',
-        },
-        {
-          participant: 'PyModRelPath',
-          source: 'Python CLI',
-          strongest: 'py-1',
-          maxEffort: 'max',
-          command: 'cd {reviewTree} && python3 -m audit_python_cli ./output.json {promptFile} {outFile}',
-        },
-        {
-          participant: 'PyModSlashPrompt',
-          source: 'Python CLI',
-          strongest: 'py-1',
-          maxEffort: 'max',
-          command: 'cd {reviewTree} && python3 -m audit_python_cli "Answer with output/result.json" {promptFile} {outFile}',
-        },
-        {
-          participant: 'NodeFlaggedMissing',
-          source: 'Node CLI',
-          strongest: 'node-1',
-          maxEffort: 'max',
-          command: 'cd {reviewTree} && node --no-warnings {reviewTree}/scripts/missing.js {outFile}',
-        },
-      ],
+      participants: baseParticipants,
+      reviewers: seatSpecs,
       scanner: {
-        participant: 'Mixed',
+        participant: 'MixedOk',
         tool: 'Mixed 掃描',
         source: 'Mixed CLI',
-        strongest: 'mix-1',
+        strongest: 'm1',
         maxEffort: 'max',
         command: 'fake-scan-cli {promptFile} {outFile}',
+      },
+    };
+    const mixedFailSettings = {
+      ...settings,
+      scanner: {
+        participant: 'MixedFail',
+        tool: 'Mixed 失敗掃描',
+        source: 'Mixed CLI',
+        strongest: 'm1',
+        maxEffort: 'max',
+        command: 'node -e "require(\'no-such-scan-pkg-xyz\')"',
       },
     };
 
@@ -1728,42 +1714,12 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
       return spawn(...args);
     };
 
-    // (a) Grok 與 Gemini 皆為無前置旗標專案包裝腳本：零 spawn、明確標示無法點火、不誤報登入失敗
-    const grokRes = await probeSeats(settings, { seatFilter: 'Grok', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
-    const geminiRes = await probeSeats(settings, { seatFilter: 'Gemini', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
-    assert.equal(spawnCalls, 0, '純專案包裝腳本座位不應真的啟動子行程碰壁；查 tools/preflight.js probeSeats，重跑 node --test tests/preflight.test.js');
-    for (const [label, res] of [['Grok', grokRes], ['Gemini', geminiRes]]) {
-      assert.equal(res.code, 0);
-      assert.equal(res.probes.length, 1);
-      assert.equal(res.probes[0].ok, false, `${label} 無法點火時不得假綠成 ok: true`);
-      assert.equal(res.probes[0].unsupported, true, `${label} 須標記 unsupported: true`);
-      assert.equal(res.probes[0].status, null);
-      const text = res.lines.join('\n');
-      assert.match(text, /⚪ 此入口無法點火檢查/u);
-      assert.doesNotMatch(text, /登入與連線狀態|🔴 點火失敗/u, `${label} 不可誤報為 CLI 登入或連線失敗`);
-    }
-
-    // (b) 混合座位（複審為包裝腳本、掃描為可點火入口）：只跑掃描 1 次，且不假綠為整席 ok: true
-    spawnCalls = 0;
-    const mixedRes = await probeSeats(settings, { seatFilter: 'Mixed', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
-    assert.equal(spawnCalls, 1, '混合座位應只點火可支援的掃描入口 1 次');
-    assert.equal(mixedRes.probes[0].ok, false);
-    assert.equal(mixedRes.probes[0].unsupported, true);
-    assert.equal(mixedRes.probes[0].partialOk, true);
-    assert.match(mixedRes.lines.join('\n'), /⚪ 部分入口無法點火檢查.*prepareScan.*無法進行點火檢查/u);
-
-    // (c) 官方 Claude 命令（帶 cd {reviewTree} 與 Edit(/{reviewTree}/**)）：不被誤攔，以假 CLI 跑通點火與收件核驗
-    spawnCalls = 0;
-    const claudeRes = await probeSeats(settings, { seatFilter: 'Claude', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
-    assert.equal(spawnCalls, 1);
-    assert.equal(claudeRes.probes[0].ok, true, `官方直接 CLI 命令應正常點火通過：${claudeRes.lines.join('\n')}`);
-    assert.match(claudeRes.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
-
-    // (d) 帶旗標之 Node 選項與 Python -m 模組入口（普通字串、路徑型引數、含斜線提示文字）：
-    //     不靜態臆測旗標語意，全部實跑 1 次並通過 prepareVerdict 收件核驗
+    // (a) r1–r4 全部合法回歸入口＋退出 0 但 stderr 含缺檔字樣：一律實跑 1 次並 🟢 通過收件
     for (const seatName of [
+      'Claude',
       'NodeCondSpace',
       'NodeCondEq',
+      'NodeCondShort',
       'NodeInlineEsm',
       'NodeReportDirSpace',
       'NodeReportDirEq',
@@ -1774,24 +1730,84 @@ test('⑦ probeSeats 與 detectUnsupportedProbeCommand：專案樹內包裝腳�
       'PyModPlain',
       'PyModRelPath',
       'PyModSlashPrompt',
+      'EnvVarPath',
+      'EnvVarBracesPath',
+      'FallbackPrimaryOk',
+      'ExitZeroNoisyStderr',
     ]) {
       spawnCalls = 0;
       const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
-      assert.equal(spawnCalls, 1, `${seatName} 合法選項或模組入口不得被誤判跳過點火；查 tools/preflight.js detectUnsupportedProbeCommand，重跑 node --test tests/preflight.test.js`);
+      assert.equal(spawnCalls, 1, `${seatName} 須實際執行 /bin/sh -c 點火 1 次；查 tools/preflight.js probeSeats，重跑 node --test tests/preflight.test.js`);
       assert.equal(res.probes[0].ok, true, `${seatName} 應正常點火通過：${res.lines.join('\n')}`);
       assert.equal(res.probes[0].status, 0);
       assert.match(res.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
     }
 
-    // (e) 帶旗標但實際指向空白樹缺失腳本時：不靜態猜測、實跑 1 次後由 summarizeProbeFailure 歸類 MODULE_NOT_FOUND（不誤報登入失敗、不外洩路徑）
+    // (b) ⚪ 正例：Grok／Gemini 專案包裝腳本、cd 後相對路徑、ESM 缺檔、主入口失敗＋樹內備援缺檔
+    for (const [seatName, expectRel] of [
+      ['Grok', 'scripts/grok-review.js'],
+      ['Gemini', 'scripts/gemini-review.js'],
+      ['RelNodeWrapper', 'scripts/x.js'],
+      ['EsmMissingWrapper', 'scripts/esm-missing.mjs'],
+      ['FallbackPrimaryFail', 'scripts/fallback-missing.js'],
+    ]) {
+      spawnCalls = 0;
+      const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+      assert.equal(spawnCalls, 1, `${seatName} 採真實點火後歸類，應實際 spawn 1 次`);
+      assert.equal(res.code, 0);
+      assert.equal(res.probes[0].ok, false, `${seatName} 無法點火時不得假綠成 ok: true`);
+      assert.equal(res.probes[0].unsupported, true, `${seatName} 須標記 unsupported: true`);
+      assert.equal(res.probes[0].status, null);
+      const text = res.lines.join('\n');
+      assert.match(text, /⚪ 此入口無法點火檢查/u);
+      assert.equal(text.includes(expectRel), true, `${seatName} 輸出應顯示相對樹根路徑 ${expectRel}：${text}`);
+      assert.doesNotMatch(text, /登入與連線狀態|🔴 點火失敗|ack-probe-/u, `${seatName} 不可誤報登入失敗或外洩暫存樹絕對路徑`);
+    }
+
+    // (c) 混合座位：🟢＋⚪ 歸 ⚪ 部分入口無法點火檢查（partialOk: true）；🔴＋⚪ 則 🔴 優先於 ⚪
     spawnCalls = 0;
-    const missingFlaggedRes = await probeSeats(settings, { seatFilter: 'NodeFlaggedMissing', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
-    assert.equal(spawnCalls, 1, '帶旗標命令應交真實點火執行而非靜態跳過');
-    assert.equal(missingFlaggedRes.probes[0].ok, false);
-    assert.notEqual(missingFlaggedRes.probes[0].status, 0);
-    const missingText = missingFlaggedRes.lines.join('\n');
-    assert.match(missingText, /MODULE_NOT_FOUND/u);
-    assert.doesNotMatch(missingText, /登入與連線狀態|\/private\/tmp/u);
+    const mixedOkRes = await probeSeats(settings, { seatFilter: 'MixedOk', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    assert.equal(spawnCalls, 2, '混合座位兩個角色皆應真實執行');
+    assert.equal(mixedOkRes.probes[0].ok, false);
+    assert.equal(mixedOkRes.probes[0].unsupported, true);
+    assert.equal(mixedOkRes.probes[0].partialOk, true);
+    assert.equal(mixedOkRes.probes[0].status, 0);
+    assert.match(mixedOkRes.lines.join('\n'), /⚪ 部分入口無法點火檢查.*prepareScan.*scripts\/mixed-review\.js/u);
+    assert.doesNotMatch(mixedOkRes.lines.join('\n'), /ack-probe-/u);
+
+    spawnCalls = 0;
+    const mixedFailRes = await probeSeats(mixedFailSettings, { seatFilter: 'MixedFail', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    assert.equal(spawnCalls, 2);
+    assert.equal(mixedFailRes.probes[0].ok, false);
+    assert.notEqual(mixedFailRes.probes[0].unsupported, true, '任一角色為 🔴 時座位必須為 🔴（🔴 優先於 ⚪）');
+    assert.match(mixedFailRes.lines.join('\n'), /🔴 點火失敗.*MODULE_NOT_FOUND/u);
+
+    // (d) 🔴 反例：樹外缺檔、裸模組名、樹內檔案存在、兄弟前綴、.. 逃出樹根、逾時
+    for (const seatName of ['OutsideMissing', 'BarePkgMissing', 'ExistingInsideTree', 'SiblingPrefix', 'DotDotEscape']) {
+      spawnCalls = 0;
+      const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+      assert.equal(spawnCalls, 1);
+      assert.equal(res.probes[0].ok, false);
+      assert.notEqual(res.probes[0].unsupported, true, `反例 ${seatName} 不得歸類為 ⚪`);
+      const text = res.lines.join('\n');
+      assert.match(text, /🔴 點火失敗.*MODULE_NOT_FOUND/u, `反例 ${seatName} 應維持 🔴 並標註 MODULE_NOT_FOUND：${text}`);
+      assert.doesNotMatch(text, /登入與連線狀態|ack-probe-|outside-missing-cli/u, `反例 ${seatName} 不可誤診登入失敗或外洩絕對路徑`);
+    }
+
+    spawnCalls = 0;
+    const timeoutRes = await probeSeats(settings, {
+      seatFilter: 'TimeoutMissingStderr',
+      env: customEnv,
+      homedir: tmp,
+      spawnImpl: trackingSpawn,
+      timeoutMs: 400,
+      graceMs: 80,
+    });
+    assert.equal(spawnCalls, 1);
+    assert.equal(timeoutRes.probes[0].ok, false);
+    assert.notEqual(timeoutRes.probes[0].unsupported, true, '逾時永不歸類 ⚪');
+    assert.equal(timeoutRes.probes[0].reason, '執行逾時');
+    assert.match(timeoutRes.lines.join('\n'), /🔴 點火失敗.*執行逾時/u);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
