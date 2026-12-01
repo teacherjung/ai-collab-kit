@@ -182,7 +182,7 @@ const MISSING_NODE_MODULE_RE = /Cannot find module '([^'\r\n]+)'/gu;
 
 /**
  * 依點火子行程的執行結果判斷是否因空白點火樹缺少專案內 Node 模組／腳本而無法點火。
- * 僅讀取退出狀態、stderr 與本次建立的點火樹根（字面與 realpath），不讀取命令字串。
+ * 僅讀取退出狀態、stderr 與呼叫端於 spawn 前封存的點火樹根（字面與 realpath），不讀取命令字串，亦不在執行後重算樹根 realpath。
  * 須在暫存樹清除之前呼叫，以便核對目標路徑在磁碟上確實不存在。
  */
 function detectMissingScratchTreeModule(runRes, scratchRoots = [], { fsImpl = fs } = {}) {
@@ -199,18 +199,11 @@ function detectMissingScratchTreeModule(runRes, scratchRoots = [], { fsImpl = fs
   if (!stderr) return none;
 
   const candidateRoots = [];
-  const addRoot = (dir) => {
-    if (!dir || typeof dir !== 'string') return;
-    const norm = path.resolve(dir);
+  for (const root of Array.isArray(scratchRoots) ? scratchRoots : []) {
+    if (!root || typeof root !== 'string') continue;
+    const norm = path.resolve(root);
     if (!candidateRoots.includes(norm)) candidateRoots.push(norm);
-    if (typeof fsImpl.realpathSync === 'function') {
-      try {
-        const real = path.resolve(fsImpl.realpathSync(norm));
-        if (real && !candidateRoots.includes(real)) candidateRoots.push(real);
-      } catch { /* 樹根不存在或無法展開時保留字面根 */ }
-    }
-  };
-  for (const root of Array.isArray(scratchRoots) ? scratchRoots : []) addRoot(root);
+  }
   if (!candidateRoots.length) return none;
 
   for (const match of stderr.matchAll(MISSING_NODE_MODULE_RE)) {

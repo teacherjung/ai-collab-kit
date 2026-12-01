@@ -1464,10 +1464,18 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
     fs.symlinkSync(realRoot, linkRoot);
     const realRootResolved = fs.realpathSync(realRoot);
 
-    // 正例：CJS、ESM（含 imported from）、symlink 字面／realpath 互換、樹內 .. 正規化、多筆訊息（首筆裸模組＋次筆樹內缺檔）
+    const frozenRoots = [realRoot, realRootResolved];
+    const frozenLinkRoots = [linkRoot, realRootResolved];
+    const noPostSpawnRealpathFs = {
+      lstatSync: (...a) => fs.lstatSync(...a),
+      realpathSync: () => { throw new Error('執行後分類器不得重算樹根 realpath'); },
+    };
+
+    // 正例：CJS、ESM（含 imported from）、spawn 前封存之 symlink 字面／realpath 雙根、樹內 .. 正規化、多筆訊息（首筆裸模組＋次筆樹內缺檔）
     const cjsOk = detectMissingScratchTreeModule(
       { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/scripts/grok-review.js'\ncode: 'MODULE_NOT_FOUND'\n` },
-      [realRoot],
+      frozenRoots,
+      { fsImpl: noPostSpawnRealpathFs },
     );
     assert.equal(cjsOk.unsupported, true);
     assert.equal(cjsOk.relPath, 'scripts/grok-review.js');
@@ -1476,35 +1484,40 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
 
     const esmOk = detectMissingScratchTreeModule(
       { status: 1, stderr: `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${realRootResolved}/scripts/esm.mjs' imported from ${realRootResolved}/[eval1]\n` },
-      [realRoot],
+      frozenRoots,
+      { fsImpl: noPostSpawnRealpathFs },
     );
     assert.equal(esmOk.unsupported, true);
     assert.equal(esmOk.relPath, 'scripts/esm.mjs');
 
     const symlinkLiteralHit = detectMissingScratchTreeModule(
       { status: 1, stderr: `Error: Cannot find module '${linkRoot}/scripts/via-link.js'\n` },
-      [linkRoot],
+      frozenLinkRoots,
+      { fsImpl: noPostSpawnRealpathFs },
     );
     assert.equal(symlinkLiteralHit.unsupported, true);
     assert.equal(symlinkLiteralHit.relPath, 'scripts/via-link.js');
 
     const symlinkRealHit = detectMissingScratchTreeModule(
       { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/scripts/via-real.js'\n` },
-      [linkRoot],
+      frozenLinkRoots,
+      { fsImpl: noPostSpawnRealpathFs },
     );
     assert.equal(symlinkRealHit.unsupported, true);
     assert.equal(symlinkRealHit.relPath, 'scripts/via-real.js');
 
     const normInsideOk = detectMissingScratchTreeModule(
       { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/a/../scripts/nested.js'\n` },
-      [realRoot],
+      frozenRoots,
+      { fsImpl: noPostSpawnRealpathFs },
     );
     assert.equal(normInsideOk.unsupported, true);
     assert.equal(normInsideOk.relPath, 'scripts/nested.js');
 
     const multiEntryOk = detectMissingScratchTreeModule(
       { status: 1, stderr: `Error: Cannot find module 'bare-pkg'\nError: Cannot find module '${realRootResolved}/scripts/second.js'\n` },
-      [realRoot],
+      frozenRoots,
+      { fsImpl: noPostSpawnRealpathFs },
     );
     assert.equal(multiEntryOk.unsupported, true);
     assert.equal(multiEntryOk.relPath, 'scripts/second.js');
@@ -1535,17 +1548,16 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       ['Python can\'t open file 非 Node 簽章', { status: 2, stderr: `python3: can't open file '${realRootResolved}/scripts/x.py': [Errno 2] No such file or directory` }],
     ];
     for (const [label, resObj] of negativeCases) {
-      const got = detectMissingScratchTreeModule(resObj, [realRoot]);
+      const got = detectMissingScratchTreeModule(resObj, frozenRoots, { fsImpl: noPostSpawnRealpathFs });
       assert.equal(got.unsupported, false, `反例「${label}」不得誤判為 ⚪；查 tools/preflight.js detectMissingScratchTreeModule，重跑 node --test tests/preflight.test.js`);
     }
     const eaccesFs = {
-      realpathSync: (p) => fs.realpathSync(p),
       lstatSync: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); },
     };
     assert.equal(
       detectMissingScratchTreeModule(
         { status: 1, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` },
-        [realRoot],
+        frozenRoots,
         { fsImpl: eaccesFs },
       ).unsupported,
       false,
@@ -1632,6 +1644,40 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       ].join('\n') + '\n',
     );
     const outsideMissingPath = path.join(tmp, 'outside-missing-cli.js');
+    const rerootExternalDirRaw = path.join(tmp, 'reroot-external-dir');
+    fs.mkdirSync(rerootExternalDirRaw, { recursive: true });
+    const rerootExternalDir = fs.realpathSync(rerootExternalDirRaw);
+    const rerootExternalCli = path.join(auditCliDir, 'reroot-external-cli.cjs');
+    fs.writeFileSync(
+      rerootExternalCli,
+      [
+        "const fs = require('node:fs');",
+        "const path = require('node:path');",
+        'const treeDir = process.argv[2];',
+        'const extDir = process.argv[3];',
+        'fs.renameSync(treeDir, `${treeDir}.original`);',
+        'fs.symlinkSync(extDir, treeDir);',
+        "require(path.join(extDir, 'audit-missing-external.cjs'));",
+      ].join('\n') + '\n',
+    );
+    const realTmpBase = path.join(tmp, 'real-tmp-base');
+    const aliasTmpBase = path.join(tmp, 'alias-tmp-base');
+    fs.mkdirSync(realTmpBase, { recursive: true });
+    fs.symlinkSync(realTmpBase, aliasTmpBase);
+    const realTmpBaseResolved = fs.realpathSync(realTmpBase);
+    const aliasTmpMissingCli = path.join(auditCliDir, 'alias-tmp-missing-cli.cjs');
+    fs.writeFileSync(
+      aliasTmpMissingCli,
+      [
+        "const path = require('node:path');",
+        'const reviewTreeReal = process.argv[2];',
+        'const realBase = process.argv[3];',
+        'const aliasBase = process.argv[4];',
+        'const relUnderReal = path.relative(realBase, reviewTreeReal);',
+        "const aliasMissing = path.join(aliasBase, relUnderReal, 'scripts', 'via-alias.js');",
+        'require(aliasMissing);',
+      ].join('\n') + '\n',
+    );
     const customEnv = {
       ...process.env,
       PATH: `${binDir}${path.delimiter}${process.env.PATH || '/usr/bin:/bin'}`,
@@ -1686,6 +1732,9 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       mkReviewer('SignalKillMissing', 'cd {reviewTree} && node -e "try { require(process.argv[1]); } catch (e) { console.error(e); } process.kill(process.pid, \'SIGKILL\');" {reviewTree}/scripts/missing.cjs'),
       mkReviewer('AbortUncaughtMissing', 'cd {reviewTree} && node --abort-on-uncaught-exception {reviewTree}/scripts/missing.cjs'),
       mkReviewer('MixedSignalStopsScan', 'cd {reviewTree} && node -e "try { require(process.argv[1]); } catch (e) { console.error(e); } process.kill(process.pid, \'SIGTERM\');" {reviewTree}/scripts/missing.cjs', 'Mixed CLI'),
+      mkReviewer('RerootExternalMissing', `node ${JSON.stringify(rerootExternalCli)} {reviewTree} ${JSON.stringify(rerootExternalDir)}`),
+      mkReviewer('MixedRerootStopsScan', `node ${JSON.stringify(rerootExternalCli)} {reviewTree} ${JSON.stringify(rerootExternalDir)}`, 'Mixed CLI'),
+      mkReviewer('PreSpawnAliasMissing', `node ${JSON.stringify(aliasTmpMissingCli)} {reviewTree} ${JSON.stringify(realTmpBaseResolved)} ${JSON.stringify(aliasTmpBase)}`),
     ];
     const baseParticipants = [
       { id: 'William', role: '裁示者（人）', account: 'owner' },
@@ -1720,6 +1769,17 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       scanner: {
         participant: 'MixedSignalStopsScan',
         tool: 'Mixed 訊號中止對照掃描',
+        source: 'Mixed CLI',
+        strongest: 'm1',
+        maxEffort: 'max',
+        command: 'fake-scan-cli {promptFile} {outFile}',
+      },
+    };
+    const mixedRerootSettings = {
+      ...settings,
+      scanner: {
+        participant: 'MixedRerootStopsScan',
+        tool: 'Mixed 換向中止對照掃描',
         source: 'Mixed CLI',
         strongest: 'm1',
         maxEffort: 'max',
@@ -1762,7 +1822,7 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       assert.match(res.lines.join('\n'), /🟢 點火通過.*prepareVerdict/u);
     }
 
-    // (b) ⚪ 正例：Grok／Gemini 專案包裝腳本、cd 後相對路徑、ESM 缺檔、主入口失敗＋樹內備援缺檔
+    // (b) ⚪ 正例：Grok／Gemini 專案包裝腳本、cd 後相對路徑、ESM 缺檔、主入口失敗＋樹內備援缺檔、spawn 前已存在之 symlink TMPDIR 根別名
     for (const [seatName, expectRel] of [
       ['Grok', 'scripts/grok-review.js'],
       ['Gemini', 'scripts/gemini-review.js'],
@@ -1783,6 +1843,22 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       assert.doesNotMatch(text, /登入與連線狀態|🔴 點火失敗|ack-probe-/u, `${seatName} 不可誤報登入失敗或外洩暫存樹絕對路徑`);
     }
 
+    const prevTmpdir = process.env.TMPDIR;
+    process.env.TMPDIR = aliasTmpBase;
+    try {
+      spawnCalls = 0;
+      const aliasRes = await probeSeats(settings, { seatFilter: 'PreSpawnAliasMissing', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+      assert.equal(spawnCalls, 1);
+      assert.equal(aliasRes.probes[0].ok, false);
+      assert.equal(aliasRes.probes[0].unsupported, true, `spawn 前已存在的 TMPDIR symlink 根別名須可辨識為 ⚪：${aliasRes.lines.join('\n')}`);
+      assert.equal(aliasRes.probes[0].status, null);
+      assert.match(aliasRes.lines.join('\n'), /⚪ 此入口無法點火檢查.*scripts\/via-alias\.js/u);
+      assert.doesNotMatch(aliasRes.lines.join('\n'), /ack-probe-/u);
+    } finally {
+      if (prevTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = prevTmpdir;
+    }
+
     // (c) 混合座位：🟢＋⚪ 歸 ⚪ 部分入口無法點火檢查（partialOk: true）；🔴＋⚪ 則 🔴 優先於 ⚪
     spawnCalls = 0;
     const mixedOkRes = await probeSeats(settings, { seatFilter: 'MixedOk', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
@@ -1801,17 +1877,27 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
     assert.notEqual(mixedFailRes.probes[0].unsupported, true, '任一角色為 🔴 時座位必須為 🔴（🔴 優先於 ⚪）');
     assert.match(mixedFailRes.lines.join('\n'), /🔴 點火失敗.*MODULE_NOT_FOUND/u);
 
-    // (d) 🔴 反例：樹外缺檔、裸模組名、樹內檔案存在、兄弟前綴、.. 逃出樹根、逾時、真實外殼訊號終止（SIGTERM／SIGKILL／--abort-on-uncaught-exception）與雙角色中止
-    for (const seatName of ['OutsideMissing', 'BarePkgMissing', 'ExistingInsideTree', 'SiblingPrefix', 'DotDotEscape']) {
+    // (d) 🔴 反例：樹外缺檔、裸模組名、樹內檔案存在、兄弟前綴、.. 逃出樹根、執行期換向樹外根、逾時、真實外殼訊號終止與雙角色中止
+    for (const seatName of ['OutsideMissing', 'BarePkgMissing', 'ExistingInsideTree', 'SiblingPrefix', 'DotDotEscape', 'RerootExternalMissing']) {
       spawnCalls = 0;
       const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
       assert.equal(spawnCalls, 1);
       assert.equal(res.probes[0].ok, false);
       assert.notEqual(res.probes[0].unsupported, true, `反例 ${seatName} 不得歸類為 ⚪`);
+      assert.equal(res.probes[0].status, 1, `反例 ${seatName} 應保留原退出碼 1`);
       const text = res.lines.join('\n');
       assert.match(text, /🔴 點火失敗.*MODULE_NOT_FOUND/u, `反例 ${seatName} 應維持 🔴 並標註 MODULE_NOT_FOUND：${text}`);
-      assert.doesNotMatch(text, /登入與連線狀態|ack-probe-|outside-missing-cli/u, `反例 ${seatName} 不可誤診登入失敗或外洩絕對路徑`);
+      assert.doesNotMatch(text, /登入與連線狀態|ack-probe-|outside-missing-cli|audit-missing-external/u, `反例 ${seatName} 不可誤診登入失敗或外洩絕對路徑`);
     }
+
+    spawnCalls = 0;
+    const mixedRerootRes = await probeSeats(mixedRerootSettings, { seatFilter: 'MixedRerootStopsScan', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    assert.equal(spawnCalls, 1, '執行期間把根換向樹外後缺檔必須立刻以 🔴 結束，不得繼續啟動後續掃描角色');
+    assert.equal(mixedRerootRes.probes[0].ok, false);
+    assert.notEqual(mixedRerootRes.probes[0].unsupported, true);
+    assert.notEqual(mixedRerootRes.probes[0].partialOk, true);
+    assert.equal(mixedRerootRes.probes[0].status, 1);
+    assert.match(mixedRerootRes.lines.join('\n'), /🔴 點火失敗.*退 1.*MODULE_NOT_FOUND/u);
 
     for (const [seatName, expectedCode] of [
       ['SignalTermMissing', 143],
