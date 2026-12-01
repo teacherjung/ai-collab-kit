@@ -1515,6 +1515,10 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       ['退出碼 null', { status: null, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
       ['逾時 ETIMEDOUT', { status: 1, error: Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }), stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
       ['訊號終止', { status: 1, signal: 'SIGKILL', stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['外殼訊號轉碼 128', { status: 128, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['外殼訊號轉碼 133（SIGTRAP）', { status: 133, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['外殼訊號轉碼 137（SIGKILL）', { status: 137, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
+      ['外殼訊號轉碼 143（SIGTERM）', { status: 143, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
       ['取消執行', { status: 1, cancelled: true, stderr: `Error: Cannot find module '${realRootResolved}/scripts/x.js'` }],
       ['裸模組名＋Require stack 樹內路徑', { status: 1, stderr: `Error: Cannot find module 'no-such-pkg'\nRequire stack:\n- ${realRootResolved}/README.md` }],
       ['裸模組名＋ESM imported from 樹內路徑', { status: 1, stderr: `Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'no-such-pkg' imported from ${realRootResolved}/README.md` }],
@@ -1678,6 +1682,10 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       mkReviewer('SiblingPrefix', 'cd {reviewTree} && node -e "process.stderr.write(\'Error: Cannot find module \\\'\' + process.cwd() + \'-x/scripts/a.js\\\'\\n\'); process.exit(1)"'),
       mkReviewer('DotDotEscape', 'cd {reviewTree} && node -e "process.stderr.write(\'Error: Cannot find module \\\'\' + process.cwd() + \'/../escape.js\\\'\\n\'); process.exit(1)"'),
       mkReviewer('TimeoutMissingStderr', `cd {reviewTree} && node ${JSON.stringify(timeoutWithMissingStderrCli)}`),
+      mkReviewer('SignalTermMissing', 'cd {reviewTree} && node -e "try { require(process.argv[1]); } catch (e) { console.error(e); } process.kill(process.pid, \'SIGTERM\');" {reviewTree}/scripts/missing.cjs'),
+      mkReviewer('SignalKillMissing', 'cd {reviewTree} && node -e "try { require(process.argv[1]); } catch (e) { console.error(e); } process.kill(process.pid, \'SIGKILL\');" {reviewTree}/scripts/missing.cjs'),
+      mkReviewer('AbortUncaughtMissing', 'cd {reviewTree} && node --abort-on-uncaught-exception {reviewTree}/scripts/missing.cjs'),
+      mkReviewer('MixedSignalStopsScan', 'cd {reviewTree} && node -e "try { require(process.argv[1]); } catch (e) { console.error(e); } process.kill(process.pid, \'SIGTERM\');" {reviewTree}/scripts/missing.cjs', 'Mixed CLI'),
     ];
     const baseParticipants = [
       { id: 'William', role: '裁示者（人）', account: 'owner' },
@@ -1705,6 +1713,17 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
         strongest: 'm1',
         maxEffort: 'max',
         command: 'node -e "require(\'no-such-scan-pkg-xyz\')"',
+      },
+    };
+    const mixedSignalSettings = {
+      ...settings,
+      scanner: {
+        participant: 'MixedSignalStopsScan',
+        tool: 'Mixed 訊號中止對照掃描',
+        source: 'Mixed CLI',
+        strongest: 'm1',
+        maxEffort: 'max',
+        command: 'fake-scan-cli {promptFile} {outFile}',
       },
     };
 
@@ -1782,7 +1801,7 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
     assert.notEqual(mixedFailRes.probes[0].unsupported, true, '任一角色為 🔴 時座位必須為 🔴（🔴 優先於 ⚪）');
     assert.match(mixedFailRes.lines.join('\n'), /🔴 點火失敗.*MODULE_NOT_FOUND/u);
 
-    // (d) 🔴 反例：樹外缺檔、裸模組名、樹內檔案存在、兄弟前綴、.. 逃出樹根、逾時
+    // (d) 🔴 反例：樹外缺檔、裸模組名、樹內檔案存在、兄弟前綴、.. 逃出樹根、逾時、真實外殼訊號終止（SIGTERM／SIGKILL／--abort-on-uncaught-exception）與雙角色中止
     for (const seatName of ['OutsideMissing', 'BarePkgMissing', 'ExistingInsideTree', 'SiblingPrefix', 'DotDotEscape']) {
       spawnCalls = 0;
       const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
@@ -1793,6 +1812,31 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       assert.match(text, /🔴 點火失敗.*MODULE_NOT_FOUND/u, `反例 ${seatName} 應維持 🔴 並標註 MODULE_NOT_FOUND：${text}`);
       assert.doesNotMatch(text, /登入與連線狀態|ack-probe-|outside-missing-cli/u, `反例 ${seatName} 不可誤診登入失敗或外洩絕對路徑`);
     }
+
+    for (const [seatName, expectedCode] of [
+      ['SignalTermMissing', 143],
+      ['SignalKillMissing', 137],
+      ['AbortUncaughtMissing', null],
+    ]) {
+      spawnCalls = 0;
+      const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+      assert.equal(spawnCalls, 1);
+      assert.equal(res.probes[0].ok, false);
+      assert.notEqual(res.probes[0].unsupported, true, `真實訊號終止 ${seatName} 不得歸類為 ⚪；查 tools/preflight.js detectMissingScratchTreeModule，重跑 node --test tests/preflight.test.js`);
+      assert.equal(typeof res.probes[0].status, 'number');
+      assert.ok(res.probes[0].status >= 128, `${seatName} 應保留外殼訊號退出碼 >= 128（實際 ${res.probes[0].status}）`);
+      if (expectedCode !== null) assert.equal(res.probes[0].status, expectedCode);
+      assert.match(res.lines.join('\n'), new RegExp(`🔴 點火失敗.*退 ${res.probes[0].status}`, 'u'));
+    }
+
+    spawnCalls = 0;
+    const mixedSignalRes = await probeSeats(mixedSignalSettings, { seatFilter: 'MixedSignalStopsScan', env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
+    assert.equal(spawnCalls, 1, '雙角色首角色遭訊號終止時須立刻以 🔴 結束，不得繼續啟動後續掃描角色');
+    assert.equal(mixedSignalRes.probes[0].ok, false);
+    assert.notEqual(mixedSignalRes.probes[0].unsupported, true);
+    assert.notEqual(mixedSignalRes.probes[0].partialOk, true);
+    assert.equal(mixedSignalRes.probes[0].status, 143);
+    assert.match(mixedSignalRes.lines.join('\n'), /🔴 點火失敗.*退 143/u);
 
     spawnCalls = 0;
     const timeoutRes = await probeSeats(settings, {

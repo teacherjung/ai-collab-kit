@@ -190,7 +190,9 @@ function detectMissingScratchTreeModule(runRes, scratchRoots = [], { fsImpl = fs
   if (!runRes || runRes.error || runRes.cancelled || runRes.signal || runRes.timedOut || runRes.cleanupFailed) {
     return none;
   }
-  if (typeof runRes.status !== 'number' || runRes.status === 0) {
+  // POSIX 外殼（/bin/sh -c）會把內部子行程遭訊號終止轉成 128＋訊號編號（如 SIGTERM=143、SIGKILL=137、SIGTRAP/SIGABRT=133/134），
+  // 此時 runRes.signal 為 null；退出碼 >= 128 不得歸類為普通缺檔白燈，保守維持紅燈與原退出碼。
+  if (!Number.isInteger(runRes.status) || runRes.status <= 0 || runRes.status >= 128) {
     return none;
   }
   const stderr = typeof runRes.stderr === 'string' ? runRes.stderr : '';
