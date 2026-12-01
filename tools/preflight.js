@@ -178,13 +178,25 @@ function extractCommandSpec(command) {
   return { bin: null, usesGrokExec: false };
 }
 
+const RECOGNIZED_PROBE_FAILURE_RULES = [
+  [/OAuth.*expired|token.*expired|Failed to authenticate|authentication_error|UNAUTHENTICATED|invalid_grant/iu, '認證失敗（OAuth 或權杖已過期，請重新登入該 CLI）'],
+  [/prepayment credits are depleted|credits.*depleted|insufficient_quota|\b402\b/iu, 'API 額度或預付餘額不足（HTTP 402／請檢查帳戶額度與帳單設定）'],
+  [/RESOURCE_EXHAUSTED|rate.?limit|quota.*exceeded|\b429\b/iu, 'API 速率或配額達上限（HTTP 429／RESOURCE_EXHAUSTED）'],
+  [/ModelNotFoundError|model.*not found|does not exist/iu, '找不到指定模型（ModelNotFoundError）'],
+  [/not trusted|folder.*trust|--skip-trust/iu, '工作資料夾未獲 CLI 信任（請確認 --skip-trust 或信任設定）'],
+  [/掃描模式缺少合法的 scan\.json/u, '掃描模式缺少合法的 scan.json'],
+  [/沙盒隔離預檢未通過/u, 'Grok 沙盒隔離預檢未通過'],
+  [/憑證準備失敗/u, 'Grok 盒外憑證準備失敗'],
+  [/內容安全檢查未通過|dlp_[a-z_]+/iu, 'Grok 內容安全檢查未通過'],
+];
+
 const UNSUPPORTED_SCRATCH_SCRIPT_REASON =
   '此入口依賴專案樹內腳本，空白點火樹無法進行點火檢查；請改由該座位正式入口與專案考題驗證';
 
 const NODE_BUILTIN_FRAME = '[ \\t]+at (?:node:[a-z0-9_/-]+:\\d+:\\d+|[^\\n()]+ \\(node:[a-z0-9_/-]+:\\d+:\\d+\\))';
 const NODE_FATAL_ENTRY_MODULE_NOT_FOUND_RE = new RegExp(
   '^'
-  + '(?:\\(node:\\d+\\) (?:\\[[A-Z0-9_-]+\\] )?[A-Za-z]+Warning: [^\\n]+\\n(?:\\(Use `node --trace-[a-z-]+[^\\n]*\\n)?)*'
+  + '((?:\\(node:\\d+\\) (?:\\[[A-Z0-9_-]+\\] )?(?:Deprecation|Experimental)Warning: [^\\n]+\\n(?:\\(Use `node --trace-[a-z-]+[^\\n]*\\n)?)*)'
   + 'node:internal\\/modules\\/cjs\\/loader:\\d+\\n'
   + '[ \\t]*throw err;\\n'
   + '[ \\t]*\\^\\n\\n'
@@ -202,8 +214,8 @@ const NODE_FATAL_ENTRY_MODULE_NOT_FOUND_RE = new RegExp(
 /**
  * 依點火子行程的執行結果判斷是否因空白點火樹缺少專案內 Node 入口腳本而無法點火。
  * 僅在退出碼為 1、stdout 與輸出檔皆空、整段 stderr 吻合 Node 啟動入口未捕獲之 MODULE_NOT_FOUND
- * （requireStack: []、僅含 node: 內建堆疊框架），且目標位於 spawn 前封存的點火樹根內並於磁碟上確認不存在
- * （ENOENT／ENOTDIR）時回傳固定靜態白燈診斷；絕不回顯 stderr 擷取的任何路徑或文字。
+ * （僅允許不含已辨識真失敗字樣的 DeprecationWarning／ExperimentalWarning 前綴、requireStack: []、僅含 node: 內建堆疊框架），
+ * 且目標位於 spawn 前封存的點火樹根內並於磁碟上確認不存在（ENOENT／ENOTDIR）時回傳固定靜態白燈診斷；絕不回顯 stderr 擷取的任何路徑或文字。
  */
 function detectMissingScratchTreeModule(runRes, scratchRoots = [], { fsImpl = fs, rawOut = '' } = {}) {
   const none = { unsupported: false, reason: null };
@@ -223,6 +235,11 @@ function detectMissingScratchTreeModule(runRes, scratchRoots = [], { fsImpl = fs
   const match = NODE_FATAL_ENTRY_MODULE_NOT_FOUND_RE.exec(stderr);
   if (!match) return none;
 
+  const warningPrefix = match[1] || '';
+  if (warningPrefix && RECOGNIZED_PROBE_FAILURE_RULES.some(([re]) => re.test(warningPrefix))) {
+    return none;
+  }
+
   const candidateRoots = [];
   for (const root of Array.isArray(scratchRoots) ? scratchRoots : []) {
     if (!root || typeof root !== 'string') continue;
@@ -231,7 +248,7 @@ function detectMissingScratchTreeModule(runRes, scratchRoots = [], { fsImpl = fs
   }
   if (!candidateRoots.length) return none;
 
-  const rawTarget = match[1];
+  const rawTarget = match[2];
   if (!rawTarget || !path.isAbsolute(rawTarget)) return none;
   const normTarget = path.resolve(rawTarget);
   let insideScratchRoot = false;
@@ -416,32 +433,8 @@ function summarizeProbeFailure(runRes, rawOut, verdictErr) {
   }
   const trimmedOut = String(rawOut || '').trim();
   const combined = `${String((runRes && runRes.stderr) || '')}\n${String((runRes && runRes.stdout) || '')}\n${trimmedOut}`;
-  if (/OAuth.*expired|token.*expired|Failed to authenticate|authentication_error|UNAUTHENTICATED|invalid_grant/iu.test(combined)) {
-    return '認證失敗（OAuth 或權杖已過期，請重新登入該 CLI）';
-  }
-  if (/prepayment credits are depleted|credits.*depleted|insufficient_quota|\b402\b/iu.test(combined)) {
-    return 'API 額度或預付餘額不足（HTTP 402／請檢查帳戶額度與帳單設定）';
-  }
-  if (/RESOURCE_EXHAUSTED|rate.?limit|quota.*exceeded|\b429\b/iu.test(combined)) {
-    return 'API 速率或配額達上限（HTTP 429／RESOURCE_EXHAUSTED）';
-  }
-  if (/ModelNotFoundError|model.*not found|does not exist/iu.test(combined)) {
-    return '找不到指定模型（ModelNotFoundError）';
-  }
-  if (/not trusted|folder.*trust|--skip-trust/iu.test(combined)) {
-    return '工作資料夾未獲 CLI 信任（請確認 --skip-trust 或信任設定）';
-  }
-  if (/掃描模式缺少合法的 scan\.json/u.test(combined)) {
-    return '掃描模式缺少合法的 scan.json';
-  }
-  if (/沙盒隔離預檢未通過/u.test(combined)) {
-    return 'Grok 沙盒隔離預檢未通過';
-  }
-  if (/憑證準備失敗/u.test(combined)) {
-    return 'Grok 盒外憑證準備失敗';
-  }
-  if (/內容安全檢查未通過|dlp_[a-z_]+/iu.test(combined)) {
-    return 'Grok 內容安全檢查未通過';
+  for (const [re, message] of RECOGNIZED_PROBE_FAILURE_RULES) {
+    if (re.test(combined)) return message;
   }
   if (/ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|Cannot find module/iu.test(combined)) {
     return '找不到啟動腳本或模組（MODULE_NOT_FOUND，請檢查命令路徑與相依套件）';

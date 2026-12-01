@@ -1453,7 +1453,7 @@ setTimeout(() => {
   }
 });
 
-test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白點火樹內缺失 Node 入口腳本（固定白燈無回顯、不遮蔽混合真失敗、🔴 > ⚪ > 🟢）', async () => {
+test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白點火樹內缺失 Node 入口腳本（固定白燈無回顯、保留已辨識失敗與非入口缺檔、🔴 > ⚪ > 🟢）', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-runtime-'));
   try {
     // 1. 純函式單元驗證：只認退出 1、空 stdout／rawOut、整段為 Node 啟動入口未捕獲 MODULE_NOT_FOUND（requireStack: []、僅 node: 內建框架）且目標位於預先封存點火樹根內並不存在
@@ -1629,6 +1629,10 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       ['純內建框架但非空 requireStack（如 preload）', { status: 1, stderr: validStderr.replace('requireStack: []', "requireStack: [ 'internal/preload' ]") }],
       ['偽造含 node:internal 字樣的使用者路徑框架', { status: 1, stderr: spoofedNodeColonFrameStderr }],
       ['前置錯誤＋缺檔（|| 前段有實錯輸出）', { status: 1, stderr: `authentication_error: invalid_grant\n${validStderr}` }],
+      ['非白名單警告前綴（AuthenticationWarning）', { status: 1, stderr: `(node:12345) AuthenticationWarning: authentication_error: invalid_grant\n${validStderr}` }],
+      ['非白名單警告前綴（CustomWarning 一般訊息）', { status: 1, stderr: `(node:12345) CustomWarning: upstream probe failure\n${validStderr}` }],
+      ['白名單 DeprecationWarning 內含已辨識認證失敗', { status: 1, stderr: `(node:12345) DeprecationWarning: authentication_error: invalid_grant\n${validStderr}` }],
+      ['白名單 ExperimentalWarning 內含已辨識配額上限', { status: 1, stderr: `(node:12345) ExperimentalWarning: RESOURCE_EXHAUSTED 429\n${validStderr}` }],
       ['缺檔後接認證錯誤', { status: 1, stderr: `${validStderr}\nauthentication_error: invalid_grant\n` }],
       ['多筆缺檔（裸模組＋樹內）', { status: 1, stderr: `Error: Cannot find module 'bare-pkg'\n${validStderr}` }],
       ['已捕獲樹內缺檔＋未捕獲樹外缺檔', { status: 1, stderr: `${nonEmptyRequireStackStderr}\n${mkNodeEntryMissingStderr(`${tmp}/outside.js`)}` }],
@@ -1879,6 +1883,7 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       mkReviewer('RelNodeWrapper', 'cd {reviewTree} && node scripts/x.js --out-file {outFile}'),
       mkReviewer('EsmEntryWrapper', 'cd {reviewTree} && node scripts/esm-entry.mjs --out-file {outFile}'),
       mkReviewer('FallbackPrimaryFail', 'cd {reviewTree} && node -e "process.exit(1)" || node {reviewTree}/scripts/fallback-missing.js'),
+      mkReviewer('BenignDeprecationWarningEntry', 'cd {reviewTree} && node -e "process.emitWarning(\'benign deprecation\',\'DeprecationWarning\')" && node {reviewTree}/scripts/missing-after-depwarn.js'),
       mkReviewer('MixedOk', 'node {reviewTree}/scripts/mixed-review.js --out-file {outFile}', 'Mixed CLI'),
       mkReviewer('MixedFail', 'node {reviewTree}/scripts/mixed-review.js --out-file {outFile}', 'Mixed CLI'),
       mkReviewer('PreSpawnAliasMissing', `node ${JSON.stringify(aliasTmpMissingCli)} {reviewTree} ${JSON.stringify(realTmpBaseResolved)} ${JSON.stringify(aliasTmpBase)}`),
@@ -1896,6 +1901,8 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       mkReviewer('CaughtThenOutsideMissing', `cd {reviewTree} && node ${JSON.stringify(caughtThenOutsideCli)} ${JSON.stringify(outsideMissingPath)}`),
       mkReviewer('CaughtThenTypeError', `cd {reviewTree} && node ${JSON.stringify(caughtThenTypeErrCli)}`),
       mkReviewer('FallbackPrimaryAuthFail', 'cd {reviewTree} && node -e "console.error(\'authentication_error: invalid_grant\'); process.exit(1)" || node {reviewTree}/scripts/fallback-missing.js'),
+      mkReviewer('AuthWarningThenFallback', 'cd {reviewTree} && node -e "process.emitWarning(\'authentication_error: invalid_grant\',\'AuthenticationWarning\');process.exitCode=7" || node {reviewTree}/scripts/missing-entry.cjs'),
+      mkReviewer('DeprecationAuthWarningThenFallback', 'cd {reviewTree} && node -e "process.emitWarning(\'authentication_error: invalid_grant\',\'DeprecationWarning\');process.exitCode=7" || node {reviewTree}/scripts/missing-entry.cjs'),
       mkReviewer('StdoutBeforeMissing', 'cd {reviewTree} && printf "started\\n" && node scripts/missing-after-stdout.js'),
       mkReviewer('OutFileBeforeMissing', 'cd {reviewTree} && node -e "require(\'node:fs\').writeFileSync(process.argv[1], \'partial\')" {outFile} && node scripts/missing-after-out.js'),
       // 🔴 既有反例
@@ -2005,6 +2012,7 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       ['RelNodeWrapper', 'scripts/x.js'],
       ['EsmEntryWrapper', 'esm-entry.mjs'],
       ['FallbackPrimaryFail', 'fallback-missing.js'],
+      ['BenignDeprecationWarningEntry', 'missing-after-depwarn.js'],
     ]) {
       spawnCalls = 0;
       const res = await probeSeats(settings, { seatFilter: seatName, env: customEnv, homedir: tmp, spawnImpl: trackingSpawn });
@@ -2098,6 +2106,8 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       ['CaughtThenOutsideMissing', 1, /MODULE_NOT_FOUND/u],
       ['CaughtThenTypeError', 1, /MODULE_NOT_FOUND|CLI 執行失敗/u],
       ['FallbackPrimaryAuthFail', 1, /認證失敗/u],
+      ['AuthWarningThenFallback', 1, /認證失敗/u],
+      ['DeprecationAuthWarningThenFallback', 1, /認證失敗/u],
       ['StdoutBeforeMissing', 1, /MODULE_NOT_FOUND/u],
       ['OutFileBeforeMissing', 1, /MODULE_NOT_FOUND/u],
     ]) {
