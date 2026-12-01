@@ -1626,6 +1626,7 @@ test('⑦ probeSeats 與 detectMissingScratchTreeModule：執行期歸類空白�
       ['取消執行', { status: 1, cancelled: true, stderr: validStderr }],
       ['非空 stdout', { status: 1, stdout: 'started\n', stderr: validStderr }],
       ['非空 requireStack（執行期 require 拋錯）', { status: 1, stderr: nonEmptyRequireStackStderr }],
+      ['純內建框架但非空 requireStack（如 preload）', { status: 1, stderr: validStderr.replace('requireStack: []', "requireStack: [ 'internal/preload' ]") }],
       ['偽造含 node:internal 字樣的使用者路徑框架', { status: 1, stderr: spoofedNodeColonFrameStderr }],
       ['前置錯誤＋缺檔（|| 前段有實錯輸出）', { status: 1, stderr: `authentication_error: invalid_grant\n${validStderr}` }],
       ['缺檔後接認證錯誤', { status: 1, stderr: `${validStderr}\nauthentication_error: invalid_grant\n` }],
