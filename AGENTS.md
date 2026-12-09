@@ -45,6 +45,7 @@
 
 這一節是本倉庫放「常設指示」的地方（規矩 K6；`PROJECT-SETTINGS.md` 第三節登記在這裡）。擁有者（識別值 William）2026-10-03 原話：「立一條兩邊都適用的規矩：你下了跨 PR 都適用的指示，收到的那一方當下就寫進兩邊都會讀的檔，不能只留在對話或筆記裡。這條放進套件的規矩：同意」。只對單一 PR 或單次過渡施工的已結案指令（#103、#108、#111、#113〜#116、#122 等）已移存主目錄上一層的歸檔區，已寫入規矩或設定正本的在此只留原話與指路（K1）。
 
+- **2026-12-09｜掃描全部改用 Antigravity 的 Gemini Neon 最高推理**：擁有者原話（對話中，Claude 轉述）：「掃描現在能不能都改成用 antigravity的gemini 的neon 最高推理程度進行掃描」[留痕](https://github.com/teacherjung/ai-collab-kit/pull/141#issuecomment-7542671625)。〔本次操作化〕`settings.json` 的 `scanner` 改登記 Antigravity CLI（`agy`，`gemini-4-neon-xhigh`／`xhigh`：Neon 最高的一檔，配 `max` 會報錯），套件內容因此送 Google 的 Gemini 掃描；原本的 Grok 仍可帶 `--scanner Grok` 起（取代下方 2026-11-14 的「掃描還是交給Grok」）。
 - **2026-11-14｜Gemini 實作推進、獨立 Session（Claude CLI）複審、恢復 Grok 掃描**：擁有者原話：「能不能全部請你推進，審查請你用別的Session幫你，掃描還是交給Grok。」[留痕](https://github.com/teacherjung/ai-collab-kit/pull/136#issuecomment-6878641993)。〔本次操作化〕Gemini 實作的 PR 改由獨立 CLI 場次 `Claude`（`Claude CLI`）正式複審，並恢復複審後交由 `Grok`（`Grok CLI`）依 G1〜G3 掃描（取代下方 2026-10-28「掃描仍暫停」與 2026-11-05 複審人選）。
 - **2026-11-05｜Codex 額度用罄期間由 Gemini 實作、Grok 複審同步理財**：擁有者原話：「現在應該可以了，只是Codex已經沒有用量，」並對套件修補與同步理財方案裁定：「Gemini實作Grok複審」。
 - **2026-10-28｜理財優化必要前置承接**：本人在理財優化工作線指示（Codex 轉錄）：「同意由你承接套件修補，先確認不跟其他工作衝突；需要同步時可暫時關閉 #747，保留分支和證據，完成後再恢復。Grok 收件問題也一起處理，不能放寬檢查。恢復追蹤，照原授權繼續，掃描仍暫停。」本次前置由 Codex 實作、Grok 複審，技術問題沿該線指定 GPT-6.1 Sol xhigh；不接管其他工作線或解除本人保留與隱私、錢的邊界。
