@@ -225,7 +225,7 @@ test('Grok 隔離執行（--grok-exec）：預設拒絕 Seatbelt、受控認證�
     }
 
     // 4. 由 settings.json 的 scanner.command 與 Grok.command 實際展開參數送入 runGrokExec，驗預檢失敗拒啟、DLP 攔截、工作樹污染攔截、fsmonitor 不執行、無關分支不帶入、非祖先上一輪提交保留（r6 R1）與 GIT_DIR 誘餌零污染（r6 R8）
-    const { unwrapScanOutput, substitute, splitCommandArgs } = require('../tools/review-launch.js');
+    const { unwrapScanOutput, substitute, splitCommandArgs, resolveScannerSpec } = require('../tools/review-launch.js');
     const s = read();
     const grokRev = s.reviewers.find((r) => r.participant === 'Grok');
     const decoyDir = path.join(baseDir, 'decoy');
@@ -284,14 +284,16 @@ test('Grok 隔離執行（--grok-exec）：預設拒絕 Seatbelt、受控認證�
         JSON.stringify({ root: treeDir, base: baseCommit, head: headCommit })
       );
 
-      const scanArgv = splitCommandArgs(substitute(s.scanner.command, {
+      // 預設掃描者 2026-12-09 起改登記 Antigravity：Grok 的掃描指令改走 --scanner Grok 的正式解析（由 Grok 複審樣板推出來）
+      const grokScan = resolveScannerSpec(s, 'Grok', s.participants.map((p) => p.id));
+      const scanArgv = splitCommandArgs(substitute(grokScan.command, {
         scanTree: treeDir,
-        model: s.scanner.strongest,
-        effort: s.scanner.maxEffort,
+        model: grokScan.strongest,
+        effort: grokScan.maxEffort,
         promptFile,
         outFile,
-      }, 'scanner.command').text, 'scanner.command');
-      assert.deepEqual(scanArgv.slice(0, 3), ['node', 'tools/review-launch.js', '--grok-exec'], 'scanner.command 必須經由 node tools/review-launch.js --grok-exec 啟動');
+      }, 'Grok 掃描指令').text, 'Grok 掃描指令');
+      assert.deepEqual(scanArgv.slice(0, 3), ['node', 'tools/review-launch.js', '--grok-exec'], '--scanner Grok 的掃描指令必須經由 node tools/review-launch.js --grok-exec 啟動');
       const baseArgs = scanArgv.slice(3);
 
       const revArgv = splitCommandArgs(substitute(grokRev.command, {
