@@ -30,6 +30,7 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
     ['AI 乙', 'Codex', 'teacherjung'],
     ['AI 丙', 'Grok', 'teacherjung'],
     ['AI 丁', 'Gemini', 'teacherjung'],
+    ['AI 戊', 'Antigravity', 'teacherjung'],
   ]);
   assert.deepEqual(s.defaultDivision, { implementer: 'Gemini', reviewer: 'Codex' });
   assert.equal(s.platform.name, 'GitHub');
@@ -40,6 +41,7 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
     ['Codex', 'gpt-6-astra', 'gpt-6.1-sol', 'max', 'ultra（這一檔會自動派助手）', 'codex CLI'],
     ['Grok', 'grok-4.7', '未設定', 'xhigh', '自動選模', 'Grok CLI'],
     ['Gemini', 'gemini-4-argon-high', 'gemini-3.8-flash-high', 'high', 'auto', 'Gemini CLI'],
+    ['Antigravity', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'xhigh', '不啟用（agentMode 設 Default，動作逐條允許）', 'Antigravity CLI'],
   ]);
   assert.deepEqual(s.gates.map((g) => g.name), [
     '待裁（本支貼的 ❓ 都配到 ⚖️ 或 🚫）',
@@ -54,18 +56,26 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.equal(s.acceptance.unknownTier, '免驗收');
   assert.deepEqual(s.acceptance.families, [{ pattern: '^', tier: '免驗收' }]);
   // 掃描：統一由 tools/review-launch.js --scan / --scan-post / --scan-close 管生命週期
-  assert.equal(s.scanner.participant, 'Grok');
-  assert.equal(s.scanner.strongest, 'grok-4.7');
+  // 擁有者 2026-12-09 指示掃描全部改用 Antigravity 的 Gemini Neon 最高推理（AGENTS.md 常設指示）；
+  // gemini-4-neon-xhigh 配 max 會報錯退出（理財 2026-12-07 實測），所以最高推理登記 xhigh。指令的細項由 kit-only/antigravity-scan-settings.test.js 釘。
+  assert.equal(s.scanner.participant, 'Antigravity');
+  assert.equal(s.scanner.strongest, 'gemini-4-neon-xhigh');
   assert.equal(s.scanner.maxEffort, 'xhigh');
-  assert.equal(s.scanner.source, 'Grok CLI');
+  assert.equal(s.scanner.source, 'Antigravity CLI');
   assert.equal(s.scanner.isolation, undefined, '不再設定 scanner.isolation');
   assert.ok(s.scanner.tool.includes('node tools/review-launch.js --scan <編號>'), '掃描入口統一為 review-launch.js --scan');
   assert.equal(
     s.scanner.command,
-    'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}',
-    '掃描啟動指令統一走 review-launch.js --grok-exec --mode scan',
+    'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.5.29',
+    '預設掃描指令走 --agy-exec 隔離箱（擁有者 2026-12-09 選 a）；--agy-version 是實測過的那一版',
   );
   const grokRev = s.reviewers.find((r) => r.participant === 'Grok');
+  // 換掉預設之後 Grok 仍可帶 --scanner Grok 起：由複審樣板推出來的掃描指令要跟原本登記的那一行逐字相同
+  assert.equal(
+    require('../tools/review-launch.js').deriveScanCommand(grokRev.command),
+    'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}',
+    '--scanner Grok 的掃描指令仍走 review-launch.js --grok-exec --mode scan',
+  );
   assert.equal(
     grokRev.command,
     'node tools/review-launch.js --grok-exec --mode review --cwd {reviewTree} --mutation-copy {mutationCopy} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}',
@@ -216,7 +226,7 @@ test('Grok 隔離執行（--grok-exec）：預設拒絕 Seatbelt、受控認證�
     }
 
     // 4. 由 settings.json 的 scanner.command 與 Grok.command 實際展開參數送入 runGrokExec，驗預檢失敗拒啟、DLP 攔截、工作樹污染攔截、fsmonitor 不執行、無關分支不帶入、非祖先上一輪提交保留（r6 R1）與 GIT_DIR 誘餌零污染（r6 R8）
-    const { unwrapScanOutput, substitute, splitCommandArgs } = require('../tools/review-launch.js');
+    const { unwrapScanOutput, substitute, splitCommandArgs, resolveScannerSpec } = require('../tools/review-launch.js');
     const s = read();
     const grokRev = s.reviewers.find((r) => r.participant === 'Grok');
     const decoyDir = path.join(baseDir, 'decoy');
@@ -275,14 +285,16 @@ test('Grok 隔離執行（--grok-exec）：預設拒絕 Seatbelt、受控認證�
         JSON.stringify({ root: treeDir, base: baseCommit, head: headCommit })
       );
 
-      const scanArgv = splitCommandArgs(substitute(s.scanner.command, {
+      // 預設掃描者 2026-12-09 起改登記 Antigravity：Grok 的掃描指令改走 --scanner Grok 的正式解析（由 Grok 複審樣板推出來）
+      const grokScan = resolveScannerSpec(s, 'Grok', s.participants.map((p) => p.id));
+      const scanArgv = splitCommandArgs(substitute(grokScan.command, {
         scanTree: treeDir,
-        model: s.scanner.strongest,
-        effort: s.scanner.maxEffort,
+        model: grokScan.strongest,
+        effort: grokScan.maxEffort,
         promptFile,
         outFile,
-      }, 'scanner.command').text, 'scanner.command');
-      assert.deepEqual(scanArgv.slice(0, 3), ['node', 'tools/review-launch.js', '--grok-exec'], 'scanner.command 必須經由 node tools/review-launch.js --grok-exec 啟動');
+      }, 'Grok 掃描指令').text, 'Grok 掃描指令');
+      assert.deepEqual(scanArgv.slice(0, 3), ['node', 'tools/review-launch.js', '--grok-exec'], '--scanner Grok 的掃描指令必須經由 node tools/review-launch.js --grok-exec 啟動');
       const baseArgs = scanArgv.slice(3);
 
       const revArgv = splitCommandArgs(substitute(grokRev.command, {

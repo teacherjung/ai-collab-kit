@@ -1,0 +1,134 @@
+// 套件倉庫自己的掃描者 Antigravity（agy）的設定考題（擁有者 2026-12-09 指示掃描全部改用 Antigravity 的 Gemini Neon 最高推理；
+// 同日選 a：先替 agy 做隔離箱，#141 ⚖️ 7554390476）。
+//
+// 為什麼住 kit-only/：釘的是套件倉庫自己的掃描者設定，搬進別的專案就釘到錯的值（同 kit-only/settings-pin.test.js 檔頭）。
+// 為什麼要釘：預設掃描指令要是改回直接起 agy、不經 --agy-exec，產生器與其他設定考題都照樣綠，隔離箱卻整個不見；
+// --agy-version 改了卻沒記實測，箱子的放行範圍就對著沒量過的版本。隔離箱本身的行為由 tests/agy-box.test.js 守。
+// 本檔不守的：agy 權限引擎在執行期是否照單次設定擋、網路搜尋——那些是實測與已登記的限制，
+// 記在 settings.json 的 reviewers「Antigravity」列 verified／promptOnly，不是考題。
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const reviewLaunch = require('../tools/review-launch.js');
+
+const ROOT = path.join(__dirname, '..');
+const settings = JSON.parse(fs.readFileSync(path.join(ROOT, 'settings.json'), 'utf8'));
+const IN_KIT = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).name === 'ai-collab-kit';
+const SKIP = { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套件自己的掃描者' };
+const row = (settings.reviewers || []).find((r) => r && r.participant === 'Antigravity');
+const scanCommand = settings.scanner && settings.scanner.command;
+
+/** 用正式的 substitute 與 splitCommandArgs 填好、拆好掃描指令（跟 --scan --run 走的同一條路）。 */
+function filledArgv() {
+  const tokens = { model: 'gemini-4-neon-xhigh', effort: 'xhigh', scanTree: '/tmp/scan-tree', promptFile: '/tmp/scan/prompt.md', outFile: '/tmp/scan/output.log', change: '1', project: 'owner/repo' };
+  return reviewLaunch.splitCommandArgs(reviewLaunch.substitute(scanCommand, tokens, '考題用的掃描指令').text, '考題用的掃描指令');
+}
+
+test('Antigravity 是預設掃描者：登記、來源字串、產生器解析；Grok 仍可指名', SKIP, () => {
+  assert.ok(row, 'settings.json 的 reviewers 缺 Antigravity 列');
+  const who = settings.participants.find((p) => p.id === 'Antigravity');
+  assert.ok(who && who.account === 'teacherjung', 'participants 要登記 Antigravity 與貼文帳號');
+  assert.ok(settings.sources.some((s) => s.string === 'Antigravity CLI'), 'sources 要登記「Antigravity CLI」，掃描標頭的來源字串才認得');
+  assert.equal(row.source, 'Antigravity CLI');
+  assert.deepEqual(reviewLaunch.templateProblems(settings), []);
+
+  const usable = settings.participants.map((p) => p.id);
+  for (const arg of [undefined, 'Antigravity']) {
+    const spec = reviewLaunch.resolveScannerSpec(settings, arg, usable);
+    assert.equal(spec.scanner, 'Antigravity', `--scanner ${arg}`);
+    assert.equal(spec.origin, 'scanner', '不帶 --scanner 與帶 --scanner Antigravity 都要用 scanner 那一份');
+    assert.equal(spec.strongest, 'gemini-4-neon-xhigh');
+    // gemini-4-neon-xhigh 配 --effort max 時 agy 直接報錯退出（理財 2026-12-07 實測），所以最高推理登記 xhigh
+    assert.equal(spec.maxEffort, 'xhigh');
+    assert.equal(spec.command, scanCommand);
+  }
+  // 掃描指令只住 scanner.command 一份：reviewers 那一列再放一份 scanCommand，兩份會各改各的
+  assert.equal(row.scanCommand, undefined, 'Antigravity 列不放 scanCommand');
+  const grok = reviewLaunch.resolveScannerSpec(settings, 'Grok', usable);
+  assert.equal(grok.origin, 'reviewers');
+  assert.match(grok.command, /--grok-exec --mode scan /u, '--scanner Grok 照舊走 Grok 的隔離掃描入口');
+});
+
+test('Antigravity 掃描指令：經 --agy-exec 隔離箱起；填好、拆好之後執行器的參數解析收得下', SKIP, () => {
+  const argv = filledArgv();
+  assert.deepEqual(argv.slice(0, 3), ['node', 'tools/review-launch.js', '--agy-exec'], '預設掃描指令要經 --agy-exec 隔離箱');
+  const parsed = reviewLaunch.parseAgyExecArgs(argv.slice(3));
+  assert.equal(parsed.error, undefined, parsed.error);
+  assert.equal(parsed.mode, 'scan');
+  assert.equal(parsed.cwd, '/tmp/scan-tree');
+  assert.equal(parsed.model, 'gemini-4-neon-xhigh');
+  assert.equal(parsed.effort, 'xhigh');
+  // 直接起 agy、或在指令列帶權限設定與跳過權限的旗標，都會繞過箱子
+  assert.doesNotMatch(scanCommand, /(?:^|[\s;&|(])agy(?:\s|$)|--settings|--dangerously-skip-permissions|--sandbox|--add-dir/u);
+});
+
+test('--agy-version 跟 Antigravity 列 verified 記的實測版本一致', SKIP, () => {
+  const { agyVersion } = reviewLaunch.parseAgyExecArgs(filledArgv().slice(3));
+  assert.match(agyVersion, /^\d+\.\d+\.\d+$/u);
+  assert.ok(row.verified.includes(`agy ${agyVersion}（`), '改了 --agy-version，就要在 Antigravity 列的 verified 記下那一版的實測');
+});
+
+test('Antigravity 正式複審：複審指令刻意未設定，送審產生器開樹、問平台之前就拒絕', SKIP, () => {
+  assert.equal(row.command, '未設定', '擁有者只授權掃描：複審指令留「未設定」，要改成可複審得先有擁有者的指示');
+  assert.equal(reviewLaunch.isScanOnlyReviewer(settings, row), true);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-review-refuse-'));
+  try {
+    const asked = [];
+    assert.throws(
+      () => reviewLaunch.launch('1', 'Antigravity', { settings, dir, platform: { ask: (op) => { asked.push(op); throw new Error('不該問平台'); } } }),
+      (e) => e instanceof reviewLaunch.LaunchError && /只登記為掃描者/u.test(e.message),
+    );
+    assert.deepEqual(asked, [], '拒絕要在問平台之前');
+    assert.deepEqual(fs.readdirSync(dir), [], '拒絕要在開任何樹、寫任何檔之前');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱、查專用登入，點火只跑掃描那一份並通過收件核驗', SKIP, async () => {
+  const { checkSeats, probeSeats } = require('../tools/preflight.js');
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-preflight-home-')));
+  try {
+    const agyBin = path.join(home, reviewLaunch.AGY_BIN_REL);
+    const loginFile = path.join(home, reviewLaunch.AGY_LOGIN_HOME_REL, reviewLaunch.AGY_TOKEN_REL);
+    fs.mkdirSync(path.dirname(agyBin), { recursive: true });
+    fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+    const seatOf = (res) => res.seats.find((x) => x.participant === 'Antigravity');
+    const opts = { env: { PATH: '/usr/bin:/bin' }, homedir: home };
+    // 登入還沒做：體檢要點名缺的是箱子專用登入
+    const before = checkSeats(settings, opts);
+    assert.equal(seatOf(before).ok, false);
+    assert.match(before.lines.join('\n'), /Antigravity[^\n]*找不到 Antigravity 箱子專用登入/u);
+    fs.mkdirSync(path.dirname(loginFile), { recursive: true });
+    fs.writeFileSync(loginFile, 'synthetic', { mode: 0o600 });
+    const after = checkSeats(settings, opts);
+    assert.equal(seatOf(after).ok, true);
+    assert.equal(seatOf(after).binPath, agyBin, '查的是隔離執行器會起的那一支 agy');
+    assert.match(after.lines.join('\n'), /Antigravity[^\n]*箱子專用登入就緒/u);
+
+    const ran = [];
+    const res = await probeSeats(settings, {
+      ...opts,
+      seatFilter: 'Antigravity',
+      spawnSyncImpl: (_bin, args) => {
+        const cmd = args[1];
+        ran.push(cmd);
+        const outFile = /--out\s+(\S+)/u.exec(cmd)[1];
+        const promptFile = /--prompt-file\s+(\S+)/u.exec(cmd)[1];
+        // 假的執行器：照點火提示原樣輸出（提示第一行是說明，第二行起是要原樣輸出的內容）
+        fs.writeFileSync(outFile, fs.readFileSync(promptFile, 'utf8').split('\n').slice(1).join('\n'));
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    });
+    assert.equal(ran.length, 1, '只跑掃描那一份，不先跑複審');
+    assert.match(ran[0], /^node tools\/review-launch\.js --agy-exec --mode scan /u);
+    assert.equal(res.probes[0].ok, true, res.lines.join('\n'));
+    assert.match(res.lines.join('\n'), /Antigravity[^\n]*🟢 點火通過[^\n]*prepareScan/u);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
