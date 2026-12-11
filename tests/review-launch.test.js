@@ -1678,7 +1678,7 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
     assert.equal(ok.code, 0, ok.lines.join('\n'));
     assert.match(ok.prompt, /這一支的實作者：`Alpha`；複審者：`Beta`/u, '掃描提示的實作者與複審者填對角色');
     const capabilityHint = '檢查 templates/scan-record.md 的能力分支，重跑 node --test tests/review-launch.test.js';
-    assert.match(ok.prompt, /Grok 隔離掃描無法使用終端/u, capabilityHint);
+    assert.match(ok.prompt, /隔離掃描（Grok、Antigravity）無法使用終端\*\*：只用該座位放行的工具（Grok：讀檔、搜尋及列目錄；Antigravity：只有讀檔/u, capabilityHint);
     assert.match(ok.prompt, /考題未執行/u, capabilityHint);
     assert.match(ok.prompt, /僅在明確允許終端的環境執行/u, capabilityHint);
     assert.doesNotMatch(ok.prompt, /整支變更怎麼看：在掃描樹裡跑/u, capabilityHint);

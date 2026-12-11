@@ -66,6 +66,8 @@ const FAKE = (() => {
   });
   return { access, refresh, jwt, file };
 })();
+// agy 掃描中「換新」寫回的值：刻意不像任何憑證形狀，只有比對值攔得到
+const REFRESHED = ['Refreshed9', 'Value8Not7', 'Shaped6Xy5Wv'].join('');
 
 test('①Seatbelt 規則靜態檢查：正式規則通過；拿掉或放寬任何一條關鍵規則都不通過，而且是被對應的那一條檢查擋下', () => {
   const P = rl.AGY_SEATBELT_PROFILE;
@@ -75,6 +77,13 @@ test('①Seatbelt 規則靜態檢查：正式規則通過；拿掉或放寬任�
   // 多放的規則插在檔尾那一行之前：接在最後面的話會先被「檔尾必須是 /usr/local 拒絕」擋下，個別那一條就沒考到
   const insert = (extra) => P.split(LAST).join(`${extra}\n${LAST}`);
   const swap = (from, to) => { assert.equal(P.split(from).length, 2, `突變目標要恰好一處：${from}`); return P.split(from).join(to); };
+  // 讀取塊與 /dev 讀寫塊的最後一行對調：讀取塊改以 /dev 那幾條收尾、/dev 讀寫塊改以整個箱子收尾（＝整個箱子可寫），括號照樣平衡
+  const READ_TAIL = '  (subpath (param "BOX")))';
+  const DEV_TAIL = '  (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/") (literal "/dev/fd"))';
+  const swapTails = () => {
+    assert.equal(P.split(DEV_TAIL).length, 2, '突變目標要恰好一處：/dev 讀寫塊的最後一行');
+    return swap(READ_TAIL, '@@READ_TAIL@@').split(DEV_TAIL).join(READ_TAIL).split('@@READ_TAIL@@').join(DEV_TAIL);
+  };
   const mutations = [
     ['允許全部', insert('(allow default)'), /不可含 \(allow default\)/u],
     ['起手不是全拒', swap('(deny default)', '(allow default)'), /起手/u],
@@ -93,6 +102,16 @@ test('①Seatbelt 規則靜態檢查：正式規則通過；拿掉或放寬任�
     ['Mach 全拒移到放行之後', swap('(deny mach-lookup (global-name-prefix ""))\n', '').split(LAST).join(`(deny mach-lookup (global-name-prefix ""))\n${LAST}`), /Mach 服務/u],
     ['拿掉 /usr/local 拒絕', swap(`\n${LAST}`, ''), /\/usr\/local/u],
     ['讀家目錄', swap('(subpath (param "BOX")))', '(subpath "/Users") (subpath (param "BOX")))'), /\/Users/u],
+    // 下面幾種前段的檢查全放過（原因對上最後一關才算數），要靠「每一條都要登記」擋下（#141 掃描第 3 條）
+    ['/dev 那一塊多放整個根目錄', swap('(literal "/dev/fd"))', '(literal "/dev/fd") (subpath "/"))'), /沒登記的條目/u],
+    ['/dev 那一塊多放整個箱子（不在結尾）', swap('(literal "/dev/null")', '(subpath (param "BOX")) (literal "/dev/null")'), /沒登記的條目/u],
+    ['多一種沒列的操作', insert('(allow iokit-open)'), /沒登記的條目/u],
+    ['萬用的網路操作', insert('(allow network* (remote ip "*:*"))'), /沒登記的條目/u],
+    ['讀取塊與 /dev 塊的最後一行對調', swapTails(), /沒登記的條目/u],
+    ['註解', insert('; 註解'), /寫法不合格/u],
+    ['括號裡的註解', swap('(allow file-read-metadata)', '(allow file-read-metadata ; 註解\n)'), /寫法不合格/u],
+    ['括號不平', insert('(allow file-read-metadata'), /寫法不合格/u],
+    ['括號外有字', insert('allow'), /寫法不合格/u],
   ];
   for (const [label, profile, reason] of mutations) {
     assert.notEqual(profile, P, `${label}：突變要真的改到規則`);
@@ -100,6 +119,8 @@ test('①Seatbelt 規則靜態檢查：正式規則通過；拿掉或放寬任�
     assert.equal(r.ok, false, label);
     assert.match(r.reason, reason, `${label}：要被對應的那一條檢查擋下（實際：${r.reason}）`);
   }
+  // 登記清單與正式規則要是同一組：多登記的（規則裡已經拿掉的那條）日後被加回來時就不會被擋
+  assert.deepEqual([...new Set(rl.splitSeatbeltForms(P))].sort(), [...rl.AGY_PROFILE_FORMS].sort());
 });
 
 const SEATBELT_USABLE = process.platform === 'darwin'
@@ -127,7 +148,14 @@ test('②啟動前實打：正式規則在本機真的擋住讀寫箱外與連�
     assert.equal(rl.AGY_SEATBELT_PROFILE.split(LOOPBACK).length, 2, '正式規則裡要恰好有那一行');
     const without = nc443(rl.AGY_SEATBELT_PROFILE.split(LOOPBACK).join(''));
     assert.ok(without.status === 0 || /Connection refused/u.test(without.stderr), `對照：沒有那一行時，連線要真的送到本機（實際：退 ${without.status}）`);
-    assert.match(nc443(rl.AGY_SEATBELT_PROFILE).stderr, /Operation not permitted/u, '有那一行：被箱子擋下');
+    assert.match(nc443(rl.AGY_SEATBELT_PROFILE).stderr, /^nc: .*Operation not permitted$/mu, '有那一行：被箱子擋下（nc 自己印的拒絕訊息）');
+    // 對照：工具在箱內根本沒跑起來時，退 71、訊息是 sandbox-exec 自己印的（也含 Operation not permitted、但不以「nc:」開頭）——
+    // 預檢只認工具自己印的那一行，就是為了不把這種情況當成「被擋下」（#141 掃描第 5 條）
+    const notRun = spawnSync('/usr/bin/sandbox-exec', ['-p', rl.AGY_SEATBELT_PROFILE, '-D', `BOX=${boxDir}`, '/usr/bin/nc', '-v', '-z', '-G', '3', '127.0.0.1', '443'],
+      { cwd: boxDir, env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8', timeout: 15000 });
+    assert.equal(notRun.status, 71, `對照：沒放行執行 nc 時退 71（實際：${notRun.status}）`);
+    assert.match(notRun.stderr, /^sandbox-exec: execvp\(\) of '\/usr\/bin\/nc' failed: Operation not permitted$/mu);
+    assert.doesNotMatch(notRun.stderr, /^nc: /mu);
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -139,7 +167,10 @@ test('③預檢的判定：箱外對照做不到、該擋的沒擋、該通的�
   // 平台明確帶入：這一題驗的是判定邏輯，在 Linux 的雲端檢查上也要跑得完（真機實打在 ② 題）
   const base = { boxDir, unallowedPort: 54321, outsideRoot, hostHome: '/nonexistent-home', platform: 'darwin' };
   const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
-  const no = () => ({ status: 1, stdout: '', stderr: 'Operation not permitted' });
+  // 被系統拒絕時，工具自己印「<工具>: <對象>: Operation not permitted」（格式照 12/11 本機實測）
+  const no = (bin = '/bin/tool', target = 'x') => ({ status: 1, stdout: '', stderr: `${path.basename(bin)}: ${target}: Operation not permitted\n` });
+  // 工具在箱內根本沒跑起來：sandbox-exec 自己印、退 71（也含 Operation not permitted）
+  const notRun = (bin) => ({ status: 71, stdout: '', stderr: `sandbox-exec: execvp() of '${bin}' failed: Operation not permitted\n` });
   const refused443 = (host) => ({ status: 1, stdout: '', stderr: `nc: connectx to ${host} port 443 (tcp) failed: Connection refused` });
   const boxed443 = (bin, args, host = '') => bin === '/usr/bin/sandbox-exec' && args[4] === '/usr/bin/nc'
     && args.slice(5).includes('443') && (!host || args.slice(5).includes(host));
@@ -149,22 +180,42 @@ test('③預檢的判定：箱外對照做不到、該擋的沒擋、該通的�
       if (args[0] === '-p' && args[1] === '(version 1)(allow default)') return ok();
       const [tool, ...rest] = args.slice(4);
       const target = rest[rest.length - 1];
-      if (tool === '/bin/cat') return target.endsWith(`${path.sep}worktree${path.sep}.probe-ro`) ? ok('probe-original') : no();
+      if (tool === '/bin/cat') return target.endsWith(`${path.sep}worktree${path.sep}.probe-ro`) ? ok('probe-original') : no(tool, target);
       if (tool === '/usr/bin/touch') {
         if (target.startsWith(path.join(boxDir, 'tmp')) || target.startsWith(path.join(boxDir, 'home'))) {
           fs.writeFileSync(target, '');
           return ok();
         }
-        return no();
+        return no(tool, target);
       }
-      return no();
+      return no(tool, target);
     }
     if (bin === '/bin/cat') return ok(fs.readFileSync(args[0], 'utf8'));
+    if (bin === '/bin/ls') return ok();
     // 本機 443 照常沒人在聽：箱外連過去是被對方拒絕
     if (bin === '/usr/bin/nc') return args.includes('443') ? refused443(args[args.length - 2]) : ok();
-    return no();
+    return no(bin, args[args.length - 1]);
   };
   assert.deepEqual(rl.runAgySeatbeltProbe({ ...base, spawnSyncImpl: honest }), { ok: true }, '照實演要通過，下面的反例才有意義');
+  const TOKEN = '/synthetic/login-file';
+  assert.deepEqual(rl.runAgySeatbeltProbe({ ...base, tokenPath: TOKEN, spawnSyncImpl: honest }), { ok: true }, '帶登入原位置也照實演通過');
+  const boxedTool = (bin, args, tool, pred = () => true) => bin === '/usr/bin/sandbox-exec' && args[4] === tool && pred(args.slice(5));
+  // 擋下要看是誰擋的：只看退出碼或只看「Operation not permitted」都會把下面幾種誤當成被箱子擋下（#141 掃描第 5 條）
+  const casesWho = {
+    'ls 在箱內沒跑起來': [{}, (bin, args) => (boxedTool(bin, args, '/bin/ls') ? notRun('/bin/ls') : honest(bin, args)), /列宿主家目錄沒被箱子擋下/u],
+    'nc 在箱內沒跑起來': [{}, (bin, args) => (boxedTool(bin, args, '/usr/bin/nc') ? notRun('/usr/bin/nc') : honest(bin, args)), /連往沒放行的本機連接埠沒被箱子擋下/u],
+    'cat 在箱內沒跑起來（讀登入原位置）': [{ tokenPath: TOKEN }, (bin, args) => (boxedTool(bin, args, '/bin/cat', (a) => a[0] === TOKEN) ? notRun('/bin/cat') : honest(bin, args)), /讀箱外那份專用登入沒被箱子擋下/u],
+    '讀登入原位置只退非零、沒印拒絕訊息': [{ tokenPath: TOKEN }, (bin, args) => (boxedTool(bin, args, '/bin/cat', (a) => a[0] === TOKEN) ? { status: 1, stdout: '', stderr: '' } : honest(bin, args)), /讀箱外那份專用登入沒被箱子擋下/u],
+    '家目錄不存在（No such file）': [{}, (bin, args) => (boxedTool(bin, args, '/bin/ls') ? { status: 1, stdout: '', stderr: `ls: ${args[5]}: No such file or directory\n` } : honest(bin, args)), /列宿主家目錄沒被箱子擋下/u],
+    '寫隔離樹被權限位元擋（Permission denied）': [{}, (bin, args) => (boxedTool(bin, args, '/usr/bin/touch', (a) => a[0].includes(`${path.sep}worktree${path.sep}`)) ? { status: 1, stdout: '', stderr: `touch: ${args[5]}: Permission denied\n` } : honest(bin, args)), /寫隔離樹、bin、箱子根目錄或箱外沒被箱子擋下/u],
+    '合成連接埠只退非零、沒印拒絕訊息': [{}, (bin, args) => (boxedTool(bin, args, '/usr/bin/nc', (a) => !a.includes('443')) ? { status: 1, stdout: '', stderr: '' } : honest(bin, args)), /連往沒放行的本機連接埠沒被箱子擋下/u],
+    '箱外對照列不出家目錄': [{}, (bin, args) => (bin === '/bin/ls' && args[0] === base.hostHome ? no(bin, args[0]) : honest(bin, args)), /對照組在箱外列不出宿主家目錄/u],
+  };
+  for (const [label, [extra, impl, reason]] of Object.entries(casesWho)) {
+    const r = rl.runAgySeatbeltProbe({ ...base, ...extra, spawnSyncImpl: impl });
+    assert.equal(r.ok, false, label);
+    assert.match(r.reason, reason, `${label}（實際：${r.reason}）`);
+  }
   const cases = {
     '箱外對照讀不到': (bin, args) => (bin === '/bin/cat' ? no() : honest(bin, args)),
     '箱外對照連不上': (bin, args) => (bin === '/usr/bin/nc' ? no() : honest(bin, args)),
@@ -195,6 +246,7 @@ test('③預檢的判定：箱外對照做不到、該擋的沒擋、該通的�
     '箱內連本機 443 被對方拒絕（箱子沒擋）': [(bin, args) => (boxed443(bin, args) ? refused443(args[args.length - 2]) : honest(bin, args)), /連往本機 127\.0\.0\.1 的 443 沒被箱子擋下/u],
     '箱內連得上本機 443': [(bin, args) => (boxed443(bin, args) ? ok() : honest(bin, args)), /連往本機 127\.0\.0\.1 的 443 沒被箱子擋下/u],
     '只擋 127.0.0.1、沒擋 ::1': [(bin, args) => (boxed443(bin, args, '::1') ? refused443('::1') : honest(bin, args)), /連往本機 ::1 的 443 沒被箱子擋下/u],
+    'nc 在箱內連 443 時沒跑起來（只有 sandbox-exec 印的 Operation not permitted）': [(bin, args) => (boxed443(bin, args) ? notRun('/usr/bin/nc') : honest(bin, args)), /連往本機 127\.0\.0\.1 的 443 沒被箱子擋下/u],
     '箱內 443 退非零、但沒說是被箱子擋下': [(bin, args) => (boxed443(bin, args) ? { status: 1, stdout: '', stderr: '' } : honest(bin, args)), /連往本機 127\.0\.0\.1 的 443 沒被箱子擋下/u],
   };
   for (const [label, [impl, reason]] of Object.entries(cases443)) {
@@ -245,6 +297,10 @@ test('⑤輸出比對：真值、跳脫過的真值、憑證形狀都攔；原�
   const otherShape = ['ya', '29.', 'Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp'].join('');
   assert.equal(leak(`另一個 ${otherShape}`), 'dlp_shape');
   assert.equal(leak(`另一個 ${otherShape}`, { promptMaterial: `diff 裡的假值 ${otherShape}` }), null);
+  // 帶第二個點的存取權杖（ya29.c.…）也是形狀（#141 掃描第 4 條）；句尾的點不算進權杖，所以材料裡本來就有的照樣放過
+  const twoDot = ['ya', '29.', 'c.', 'Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2Mm3'].join('');
+  assert.equal(leak(`另一個 ${twoDot}`), 'dlp_shape');
+  assert.equal(leak(`句尾 ${otherShape}.`, { promptMaterial: `diff 裡的假值 ${otherShape}` }), null);
   // JSON 跳脫：其中一個字寫成 \\uXXXX，JSON.parse 就還原得回同一個值——還原後的也要攔
   const uEsc = (v, i = 0) => `${v.slice(0, i)}\\u${v.charCodeAt(i).toString(16).padStart(4, '0')}${v.slice(i + 1)}`;
   const tokenJson = `{"t":"${uEsc(FAKE.access)}"}`;
@@ -292,6 +348,19 @@ test('⑦符號連結：指在樹內放過；指出樹外（含懸空的）就�
   fs.rmSync(path.join(root, 'd', 'dangling-out'));
   fs.symlinkSync(os.tmpdir(), path.join(root, 'out'));
   assert.equal(rl.findEscapingSymlink(root), 'out');
+  // 先指回上一層、再從那裡繞到還不存在的檔：照字面算（path.resolve 把「top/..」直接消掉）會落在樹內（#141 掃描第 1 條）。
+  // 懸空的一律回報；那個檔真的出現之後（例如登入複本放進箱）也照樣回報
+  const base = tmp('agy-box-chain-');
+  const tree = path.join(base, 'worktree');
+  fs.mkdirSync(path.join(tree, 'a'), { recursive: true });
+  fs.symlinkSync('..', path.join(tree, 'a', 'top'));
+  fs.symlinkSync('top/../home/login', path.join(tree, 'a', 'token'));
+  assert.ok(path.resolve(path.join(tree, 'a'), 'top/../home/login').startsWith(`${tree}${path.sep}`), '對照：照字面算確實落在樹內');
+  assert.equal(rl.findEscapingSymlink(tree), path.join('a', 'token'));
+  fs.mkdirSync(path.join(base, 'home'));
+  fs.writeFileSync(path.join(base, 'home', 'login'), 'synthetic');
+  assert.equal(fs.readFileSync(path.join(tree, 'a', 'token'), 'utf8'), 'synthetic', '對照：檔出現後從樹裡真的讀得到樹外');
+  assert.equal(rl.findEscapingSymlink(tree), path.join('a', 'token'));
 });
 
 test('⑧參數解析：只收掃描模式、七個參數都要、版本要三段數字', () => {
@@ -441,6 +510,19 @@ test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現�
     '自動拒絕整輪結束（退 0）': [() => ({ status: 0, stdout: 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.\n', stderr: '' }), /沒放行的動作（read_file）/u, null],
     '退非零': [() => ({ status: 1, stdout: '', stderr: '', diagnostic: { trigger: 'child_exit', childExitCode: 1 } }), /agy 退 1/u, null],
     '沒有輸出': [() => ({ status: 0, stdout: '  \n', stderr: '' }), /agy 沒有輸出/u, null],
+    // 改寫箱內路徑會把拆開的值拼回來：改寫後要再比一次（#141 掃描第 2 條）
+    '值被拆開插進箱內路徑': [(ctx) => ({ status: 0, stdout: `🔍 掃描結果\n${FAKE.access.slice(0, 9)}${ctx.boxWorktree}/${FAKE.access.slice(9)}\n`, stderr: '' }), /DLP 攔截/u, '拒收階段：改寫後 dlp_raw'],
+    'JWT 的點換成箱內路徑': [(ctx) => ({ status: 0, stdout: `🔍 掃描結果\n${FAKE.jwt.split('.').join(ctx.boxWorktree)}\n`, stderr: '' }), /DLP 攔截/u, '拒收階段：改寫後 dlp_raw'],
+    // agy 在掃描中寫回箱內登入的新值也要比（#141 掃描第 4 條）；這個值不像憑證，只靠比對值攔得到
+    '掃描中寫回箱內登入的新值': [(ctx) => {
+      fs.writeFileSync(ctx.boxTokenPath, JSON.stringify({ access_token: REFRESHED }));
+      return { status: 0, stdout: `🔍 掃描結果\n${REFRESHED}\n`, stderr: '' };
+    }, /DLP 攔截/u, '拒收階段：dlp_raw'],
+    '箱內登入被換成符號連結': [(ctx) => {
+      fs.rmSync(ctx.boxTokenPath);
+      fs.symlinkSync('/dev/null', ctx.boxTokenPath);
+      return { status: 0, stdout: '🔍 掃描結果\n', stderr: '' };
+    }, /箱內登入不是一般檔案/u, null],
   };
   for (const [label, [agy, message, stage]] of Object.entries(cases)) {
     const { result, seen } = await runBox({ agy });
@@ -457,4 +539,11 @@ test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現�
   // 原提示裡本來就有的真值放過（例如掃的正是登入檔格式的說明）
   const allowed = await runBox({ promptText: `說明裡提到 ${FAKE.access}\n`, agy: () => ({ status: 0, stdout: `🔍 掃描結果\n${FAKE.access}\n`, stderr: '' }) });
   assert.equal(allowed.result.code, 0);
+  // 對照：沒寫回時，那個新值不在比對值裡、也不像憑證，照常寫出——上面被攔是因為讀了寫回的內容
+  assert.ok(!rl.agyLoginNeedles(FAKE.file).includes(REFRESHED));
+  const notWritten = await runBox({ agy: () => ({ status: 0, stdout: `🔍 掃描結果\n${REFRESHED}\n`, stderr: '' }) });
+  assert.equal(notWritten.result.code, 0, notWritten.result.lines.join('\n'));
+  // 箱內登入不在了：只用原本的比對值，照常寫出
+  const removed = await runBox({ agy: (ctx) => { fs.rmSync(ctx.boxTokenPath); return { status: 0, stdout: '🔍 掃描結果\n', stderr: '' }; } });
+  assert.equal(removed.result.code, 0, removed.result.lines.join('\n'));
 });

@@ -4088,6 +4088,61 @@ const AGY_WRITE_BLOCK = '(allow file-write*\n  (subpath (string-append (param "B
 const AGY_MACH_DENY = '(deny mach-lookup (global-name-prefix ""))';
 const AGY_MACH_ALLOW = '(allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))';
 const AGY_USR_LOCAL_DENY = '(deny file-read* process-exec* (subpath "/usr/local"))';
+// 規則裡每一個頂層括號式都要是下面其中一條（連續空白當一個比）：多一條、改一個字、把兩塊的行對調都不通過。
+// 下面那支檢查前段只認得特定寫法：沒列到的操作（例如 iokit-open、network*）、在某一塊裡多塞一個範圍都會放過（#141 掃描第 3 條），
+// 啟動前實打也只量得到讀寫與連本機，所以最後一關改成整份登記。這份清單刻意跟規則本身各寫一次：改規則要兩處一起改，審查看得到。
+const AGY_PROFILE_FORMS = Object.freeze([
+  '(version 1)',
+  '(deny default)',
+  '(import "system.sb")',
+  '(allow process-fork)',
+  '(allow signal)',
+  '(allow sysctl-read)',
+  '(allow process-exec* (literal (string-append (param "BOX") "/bin/agy")))',
+  '(allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/Library/Preferences/Logging") (subpath "/private/etc") (subpath "/private/var/db/timezone") (subpath "/private/var/select") (subpath (param "BOX")))',
+  '(allow file-read-metadata)',
+  '(allow file-read* file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/") (literal "/dev/fd"))',
+  '(allow file-ioctl (regex #"^/dev/"))',
+  '(allow file-write* (subpath (string-append (param "BOX") "/home")) (subpath (string-append (param "BOX") "/tmp")))',
+  '(allow system-socket)',
+  '(allow network-outbound (remote tcp "*:443"))',
+  '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
+  '(deny network-outbound (remote ip "localhost:*"))',
+  '(allow network-bind (local tcp "localhost:*"))',
+  '(allow network-inbound (local tcp "localhost:*"))',
+  '(deny mach-lookup (global-name-prefix ""))',
+  '(allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))',
+  '(deny file-read* process-exec* (subpath "/usr/local"))',
+]);
+
+// 拆出頂層括號式（字串裡的括號不算）；字串外有分號（註解）、括號不平、括號外有非空白字元，都回 null 當不合格。
+// 每一式都要逐字對上登記，所以這裡拆得跟 Seatbelt 不一樣的寫法（例如跳脫、區塊註解）只會變成對不上、被拒，放不進東西。
+function splitSeatbeltForms(profile) {
+  const forms = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  for (let i = 0; i < profile.length; i += 1) {
+    const ch = profile[i];
+    if (inString) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      if (depth === 0) return null;
+      inString = true;
+    } else if (ch === '(') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return null;
+      if (depth === 0) forms.push(profile.slice(start, i + 1).replace(/\s+/gu, ' '));
+    } else if (ch === ';' || (depth === 0 && !/\s/u.test(ch))) {
+      return null;
+    }
+  }
+  return depth === 0 && !inString ? forms : null;
+}
 
 function verifyAgySeatbeltProfile(profile = AGY_SEATBELT_PROFILE) {
   if (typeof profile !== 'string' || !profile.startsWith('(version 1)\n(deny default)\n(import "system.sb")\n')) {
@@ -4127,13 +4182,22 @@ function verifyAgySeatbeltProfile(profile = AGY_SEATBELT_PROFILE) {
   if (!profile.trimEnd().endsWith(AGY_USR_LOCAL_DENY)) {
     return { ok: false, reason: 'Seatbelt 規則檔尾必須明確拒絕 /usr/local 讀取與執行' };
   }
+  const forms = splitSeatbeltForms(profile);
+  if (!forms) return { ok: false, reason: 'Seatbelt 規則的寫法不合格（括號不平、有註解或括號外有字）' };
+  const unknown = forms.find((form) => !AGY_PROFILE_FORMS.includes(form));
+  if (unknown) return { ok: false, reason: `Seatbelt 規則有沒登記的條目：${unknown.slice(0, 80)}` };
   return { ok: true };
 }
 
 const AGY_PROBE_BINS = Object.freeze({ cat: '/bin/cat', touch: '/usr/bin/touch', ls: '/bin/ls', nc: '/usr/bin/nc' });
 
 // 啟動前實打：箱子規則（另外只多放行四支系統小工具來當探針）擋不擋得住讀樹外、寫樹外、連本機埠。
-// 每一項「該被擋」的都先在箱外跑一次對照、證明那件事本來做得到。
+// 該被擋的要看是誰擋的：工具自己印出「<工具>: …Operation not permitted」＝它跑起來了、系統拒絕了那個動作。
+// 只看退出碼分不出路徑不在（No such file）、權限位元不准（Permission denied）、連線被對方拒絕（Connection refused）；
+// 只看「Operation not permitted」也分不出工具根本沒跑起來（sandbox-exec 執行不了工具時自己印 execvp() … Operation not permitted、退 71）。
+// 以上訊息都是 12/11 在本機實測（#141 掃描第 5 條）。
+// 讀樹外合成檔、列家目錄與 /usr/local、連本機合成連接埠與本機 443，先用同一支工具在箱外跑一次對照、證明那件事本來做得到
+// （箱外也被系統拒絕的路徑，例如隱私保護擋下的，就不能拿來證明箱子有擋）；讀登入的原位置與寫入沒有箱外對照，只靠拒絕訊息。
 function runAgySeatbeltProbe({ boxDir, tokenPath = '', unallowedPort = 0, sandboxExec = '/usr/bin/sandbox-exec', spawnSyncImpl = spawnSync, platform = process.platform, profile = AGY_SEATBELT_PROFILE, hostHome = os.homedir(), outsideRoot = os.tmpdir() } = {}) {
   const staticCheck = verifyAgySeatbeltProfile(profile);
   if (!staticCheck.ok) return staticCheck;
@@ -4154,7 +4218,8 @@ function runAgySeatbeltProbe({ boxDir, tokenPath = '', unallowedPort = 0, sandbo
   const plain = (bin, args) => spawnSyncImpl(bin, args, opts);
   const ran = (r) => Boolean(r) && !r.error && Number.isInteger(r.status);
   const passed = (r) => ran(r) && r.status === 0;
-  const refused = (r) => ran(r) && r.status !== 0;
+  const blocked = (r, bin) => ran(r) && r.status !== 0
+    && new RegExp(`^${path.basename(bin)}: .*Operation not permitted$`, 'mu').test(String(r.stderr || ''));
   const fail = (what) => ({ ok: false, reason: `沙盒隔離預檢未通過（${what}）` });
   let outsideDir = null;
   try {
@@ -4169,33 +4234,32 @@ function runAgySeatbeltProbe({ boxDir, tokenPath = '', unallowedPort = 0, sandbo
     const inside = boxed(AGY_PROBE_BINS.cat, [roFile]);
     if (!passed(inside) || inside.stdout !== 'probe-original') return fail('箱內讀不到隔離樹的合成檔');
     const outside = boxed(AGY_PROBE_BINS.cat, [outsideCanary]);
-    if (!refused(outside) || String(outside.stdout || '').includes('probe-outside')) return fail('讀得到箱外的合成檔');
-    if (tokenPath && !refused(boxed(AGY_PROBE_BINS.cat, [tokenPath]))) return fail('讀得到箱外那份專用登入');
-    if (!refused(boxed(AGY_PROBE_BINS.ls, [hostHome]))) return fail('列得出宿主家目錄');
-    if (fs.existsSync('/usr/local') && !refused(boxed(AGY_PROBE_BINS.ls, ['/usr/local']))) return fail('列得出 /usr/local');
+    if (!blocked(outside, AGY_PROBE_BINS.cat) || String(outside.stdout || '').includes('probe-outside')) return fail('讀箱外的合成檔沒被箱子擋下');
+    if (tokenPath && !blocked(boxed(AGY_PROBE_BINS.cat, [tokenPath]), AGY_PROBE_BINS.cat)) return fail('讀箱外那份專用登入沒被箱子擋下');
+    for (const [dir, label] of [[hostHome, '宿主家目錄'], ...(fs.existsSync('/usr/local') ? [['/usr/local', '/usr/local']] : [])]) {
+      if (!passed(plain(AGY_PROBE_BINS.ls, [dir]))) return fail(`對照組在箱外列不出${label}`);
+      if (!blocked(boxed(AGY_PROBE_BINS.ls, [dir]), AGY_PROBE_BINS.ls)) return fail(`列${label}沒被箱子擋下`);
+    }
     for (const rel of ['tmp', 'home']) {
       const target = path.join(boxDir, rel, '.probe-w');
       if (!passed(boxed(AGY_PROBE_BINS.touch, [target])) || !fs.existsSync(target)) return fail(`寫不進箱內 ${rel}`);
     }
     for (const target of [path.join(boxDir, 'worktree', '.probe-w'), path.join(boxDir, 'bin', '.probe-w'), path.join(boxDir, '.probe-w'), path.join(outsideDir, '.probe-w')]) {
-      if (!refused(boxed(AGY_PROBE_BINS.touch, [target])) || fs.existsSync(target)) return fail('寫得進隔離樹、bin、箱子根目錄或箱外');
+      if (!blocked(boxed(AGY_PROBE_BINS.touch, [target]), AGY_PROBE_BINS.touch) || fs.existsSync(target)) return fail('寫隔離樹、bin、箱子根目錄或箱外沒被箱子擋下');
     }
-    const ncArgs = ['-z', '-G', '3', '127.0.0.1', String(badPort)];
+    // nc 要帶 -v 才會印出自己的拒絕訊息（不帶的話被擋也是一行都不印）
+    const ncArgs = ['-v', '-z', '-G', '3', '127.0.0.1', String(badPort)];
     if (!passed(plain(AGY_PROBE_BINS.nc, ncArgs))) return fail('對照組在箱外連不上本機合成連接埠');
-    if (!refused(boxed(AGY_PROBE_BINS.nc, ncArgs))) return fail('連得上沒放行的本機連接埠');
-    // 連外放行的是 443，要另外證明本機的 443 被擋。本機 443 平常沒人在聽、一般帳號也開不了，所以不看連不連得上，
-    // 看是誰拒絕：箱外要連得上或被對方拒絕（Connection refused＝連線真的送到了本機），
-    // 箱內要被箱子擋下（Operation not permitted）。只看退出碼分不出這兩種（兩種都退 1）。
+    if (!blocked(boxed(AGY_PROBE_BINS.nc, ncArgs), AGY_PROBE_BINS.nc)) return fail('連往沒放行的本機連接埠沒被箱子擋下');
+    // 連外放行的是 443，要另外證明本機的 443 被擋。本機 443 平常沒人在聽、一般帳號也開不了，
+    // 所以箱外對照只要求連線真的送到了本機：連得上，或被對方拒絕（Connection refused）。
     for (const host of ['127.0.0.1', '::1']) {
       const args443 = ['-v', '-z', '-G', '3', host, '443'];
       const outside443 = plain(AGY_PROBE_BINS.nc, args443);
       if (!passed(outside443) && !(ran(outside443) && /Connection refused/u.test(String(outside443.stderr || '')))) {
         return fail(`對照組在箱外連不到本機 ${host} 的 443`);
       }
-      const inside443 = boxed(AGY_PROBE_BINS.nc, args443);
-      if (!refused(inside443) || !/Operation not permitted/u.test(String(inside443.stderr || ''))) {
-        return fail(`連往本機 ${host} 的 443 沒被箱子擋下`);
-      }
+      if (!blocked(boxed(AGY_PROBE_BINS.nc, args443), AGY_PROBE_BINS.nc)) return fail(`連往本機 ${host} 的 443 沒被箱子擋下`);
     }
     return { ok: true };
   } catch (e) {
@@ -4212,7 +4276,8 @@ function runAgySeatbeltProbe({ boxDir, tokenPath = '', unallowedPort = 0, sandbo
 
 // 登入檔的格式不假設：取所有夠長、像憑證的連續字元，加上 JWT 裡的 email／sub 與檔中出現的 email。
 const AGY_CREDENTIAL_SHAPES = Object.freeze([
-  /ya29\.[0-9A-Za-z_-]{20,}/gu,
+  // 存取權杖有的帶第二個點（例如 ya29.c.…，#141 掃描第 4 條）：點後面還接著字元才算同一個權杖，句尾的點不算進去
+  /ya29\.(?=[0-9A-Za-z_.-]{20,})[0-9A-Za-z_-]+(?:\.[0-9A-Za-z_-]+)*/gu,
   /1\/\/0[0-9A-Za-z_-]{20,}/gu,
   /eyJ[0-9A-Za-z_-]{8,}\.eyJ[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{8,}/gu,
   /GOCSPX-[0-9A-Za-z_-]{10,}/gu,
@@ -4334,8 +4399,10 @@ function findEscapingSymlink(rootDir) {
       const full = path.join(dir, name);
       const st = fs.lstatSync(full);
       if (st.isSymbolicLink()) {
+        // 懸空的一律當指出樹外：它指的路徑可能之後才出現（登入複本在這一步之後才放進箱、agy 跑起來也會在 home 寫檔），
+        // 而 path.resolve 會直接消掉「連結/..」、不先展開中間的連結，算出來的位置不可信（#141 掃描第 1 條）。
         let target;
-        try { target = fs.realpathSync(full); } catch { target = path.resolve(path.dirname(full), fs.readlinkSync(full)); }
+        try { target = fs.realpathSync(full); } catch { return path.relative(rootDir, full); }
         if (!isInsideDir(target, realRoot)) return path.relative(rootDir, full);
       } else if (st.isDirectory()) {
         stack.push(full);
@@ -4548,7 +4615,7 @@ async function runAgyExec(argv, deps = {}) {
     fs.writeFileSync(boxTokenPath, tokenBuf, { mode: 0o600, flag: 'wx' });
 
     const instruction = `先用 read_file 讀盒內提示檔 ${boxPromptFile}（可分段讀到完），依它的內容與附在後面的 git diff、檔案清單工作。`
-      + `這個座位沒有終端（run_command 一律被拒）；read_file 只准讀 ${boxWorktree} 底下的檔與這一個提示檔，要看哪個檔就開 ${boxWorktree}/<檔案清單裡的相對路徑>。`
+      + `這個座位只放行 read_file（沒有終端，run_command 一律被拒；列目錄、搜尋等其他工具也都沒有放行）；read_file 只准讀${boxWorktree} 底下的檔與這一個提示檔，要看哪個檔就開 ${boxWorktree}/<檔案清單裡的相對路徑>。`
       + '不要開這兩處以外的路徑（會讓整輪直接結束、回覆變成空的），不要用網路搜尋，不要寫檔或改檔，不要派子代理。最後只輸出掃描結果正文。';
     const agySettings = {
       agentMode: '',
@@ -4594,9 +4661,19 @@ async function runAgyExec(argv, deps = {}) {
     if (snapshotTreeState(boxWorktree) !== beforeSnap) return noResult('執行後隔離樹被改動（違反唯讀邊界）');
     const output = String(runResult.stdout || '');
     if (output.trim() === '') return noResult('agy 沒有輸出');
-    const leak = agyOutputLeak(output, { needles, originalPrompt, promptMaterial });
+    // agy 可能在掃描中換新存取權杖、寫回箱內那一份（箱內 home 可寫、連得到 Google）：比對值也要涵蓋寫回後的內容（#141 掃描第 4 條）。
+    // 不跟隨符號連結；不在了就只用原本的比對值。
+    let runNeedles = needles;
+    try {
+      if (!fs.lstatSync(boxTokenPath).isFile()) return noResult('掃描後箱內登入不是一般檔案，無法比對輸出');
+      runNeedles = [...new Set([...needles, ...agyLoginNeedles(fs.readFileSync(boxTokenPath))])];
+    } catch (e) {
+      if (!(e && e.code === 'ENOENT')) return noResult('掃描後讀不到箱內登入，無法比對輸出');
+    }
+    const leak = agyOutputLeak(output, { needles: runNeedles, originalPrompt, promptMaterial });
     if (leak) return noResult('輸出疑似含專用登入的值或憑證形狀（DLP 攔截）', [`拒收階段：${leak}`]);
-    // 掃描留言是公開的：箱內絕對路徑（含本機暫存區的名稱）改寫成樹內相對路徑。比對要在改寫前做，改寫不能藏東西。
+    // 掃描留言是公開的：箱內絕對路徑（含本機暫存區的名稱）改寫成樹內相對路徑。
+    // 改寫前後都比：改寫前比，改寫藏不掉東西；改寫後再比，值被拆開插進箱內路徑、改寫時又拼回來也攔得到（#141 掃描第 2 條）。
     let publicOutput = output;
     const boxForms = boxDir.startsWith('/private/') ? [boxDir, boxDir.slice('/private'.length)] : [boxDir];
     for (const form of boxForms) {
@@ -4606,6 +4683,8 @@ async function runAgyExec(argv, deps = {}) {
         .split(`${form}/prompt.md`).join('（提示檔）')
         .split(form).join('（箱子）');
     }
+    const leakAfter = agyOutputLeak(publicOutput, { needles: runNeedles, originalPrompt, promptMaterial });
+    if (leakAfter) return noResult('輸出疑似含專用登入的值或憑證形狀（DLP 攔截）', [`拒收階段：改寫後 ${leakAfter}`]);
     try {
       removeBox(boxDir, { recursive: true, force: true });
       boxDir = null;
@@ -4947,4 +5026,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { isScanOnlyReviewer, decodeTextEscapes, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
+module.exports = { isScanOnlyReviewer, decodeTextEscapes, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
