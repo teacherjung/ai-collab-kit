@@ -4069,6 +4069,9 @@ const AGY_SEATBELT_PROFILE = [
   '(allow system-socket)',
   '(allow network-outbound (remote tcp "*:443"))',
   '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
+  // 上一條的「*」也涵蓋本機：不明確拒絕的話，箱內連得到本機 443 上的服務（#141 r3 R5；後寫的規則蓋過先寫的）。
+  // Seatbelt 的主機只能寫 * 或 localhost，寫具體位址整份規則會被拒（12/11 實測）。
+  '(deny network-outbound (remote ip "localhost:*"))',
   '(allow network-bind (local tcp "localhost:*"))',
   '(allow network-inbound (local tcp "localhost:*"))',
   '(deny mach-lookup (global-name-prefix ""))',
@@ -4080,6 +4083,7 @@ const AGY_OUTBOUND_RULES = Object.freeze([
   '(allow network-outbound (remote tcp "*:443"))',
   '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
 ]);
+const AGY_LOOPBACK_DENY = '(deny network-outbound (remote ip "localhost:*"))';
 const AGY_WRITE_BLOCK = '(allow file-write*\n  (subpath (string-append (param "BOX") "/home"))\n  (subpath (string-append (param "BOX") "/tmp")))';
 const AGY_MACH_DENY = '(deny mach-lookup (global-name-prefix ""))';
 const AGY_MACH_ALLOW = '(allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))';
@@ -4100,6 +4104,10 @@ function verifyAgySeatbeltProfile(profile = AGY_SEATBELT_PROFILE) {
   }
   if (count(/\(allow\s+network-outbound/gu) !== AGY_OUTBOUND_RULES.length || !AGY_OUTBOUND_RULES.every((rule) => lines.includes(rule))) {
     return { ok: false, reason: 'Seatbelt 規則的 network-outbound 必須且只能是 TCP 443 與系統 DNS socket' };
+  }
+  const loopbackAt = lines.indexOf(AGY_LOOPBACK_DENY);
+  if (loopbackAt < 0 || AGY_OUTBOUND_RULES.some((rule) => lines.indexOf(rule) > loopbackAt)) {
+    return { ok: false, reason: 'Seatbelt 規則必須在放行連外之後明確拒絕連往本機（localhost）：TCP 443 的萬用放行也涵蓋本機' };
   }
   if (count(/\(allow\s+network-bind/gu) !== 1 || !lines.includes('(allow network-bind (local tcp "localhost:*"))')
       || count(/\(allow\s+network-inbound/gu) !== 1 || !lines.includes('(allow network-inbound (local tcp "localhost:*"))')) {
@@ -4175,6 +4183,20 @@ function runAgySeatbeltProbe({ boxDir, tokenPath = '', unallowedPort = 0, sandbo
     const ncArgs = ['-z', '-G', '3', '127.0.0.1', String(badPort)];
     if (!passed(plain(AGY_PROBE_BINS.nc, ncArgs))) return fail('對照組在箱外連不上本機合成連接埠');
     if (!refused(boxed(AGY_PROBE_BINS.nc, ncArgs))) return fail('連得上沒放行的本機連接埠');
+    // 連外放行的是 443，要另外證明本機的 443 被擋。本機 443 平常沒人在聽、一般帳號也開不了，所以不看連不連得上，
+    // 看是誰拒絕：箱外要連得上或被對方拒絕（Connection refused＝連線真的送到了本機），
+    // 箱內要被箱子擋下（Operation not permitted）。只看退出碼分不出這兩種（兩種都退 1）。
+    for (const host of ['127.0.0.1', '::1']) {
+      const args443 = ['-v', '-z', '-G', '3', host, '443'];
+      const outside443 = plain(AGY_PROBE_BINS.nc, args443);
+      if (!passed(outside443) && !(ran(outside443) && /Connection refused/u.test(String(outside443.stderr || '')))) {
+        return fail(`對照組在箱外連不到本機 ${host} 的 443`);
+      }
+      const inside443 = boxed(AGY_PROBE_BINS.nc, args443);
+      if (!refused(inside443) || !/Operation not permitted/u.test(String(inside443.stderr || ''))) {
+        return fail(`連往本機 ${host} 的 443 沒被箱子擋下`);
+      }
+    }
     return { ok: true };
   } catch (e) {
     return fail((e && e.code) || '預檢本身出錯');

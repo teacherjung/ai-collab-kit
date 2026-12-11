@@ -3,7 +3,8 @@
 // 守得到的：
 //   ①Seatbelt 規則的靜態檢查：正式規則通過；逐條拿掉或放寬關鍵規則就不通過。
 //   ②啟動前實打（只在 macOS、sandbox-exec 可用時跑）：正式規則在本機擋住讀箱外合成檔、讀「專用登入原位置」的合成檔、
-//     列家目錄、寫隔離樹／bin／箱子根目錄／箱外、連本機合成連接埠，箱內 home／tmp 寫得進。
+//     列家目錄、寫隔離樹／bin／箱子根目錄／箱外、連本機合成連接埠與本機 127.0.0.1／::1 的 443，箱內 home／tmp 寫得進；
+//     另驗拿掉「拒絕連本機」那一行時，箱內連本機 443 真的送到了本機（證明是那一行在擋）。
 //   ③預檢的判定（假的 spawnSync）：箱外對照做不到、該擋的沒擋、該通的不通＝不通過。
 //   ④登入檔比對值、⑤輸出比對、⑥失敗分類、⑦指出樹外的符號連結、⑧參數解析。
 //   ⑨正式啟動端（假的 agy）：工作目錄是隔離樹、單次設定只准讀隔離樹與提示檔且明列拒絕箱內 home、提示附上 diff 與檔案清單、
@@ -81,6 +82,8 @@ test('①Seatbelt 規則靜態檢查：正式規則通過；拿掉或放寬任�
     ['拿掉執行 agy', swap('(allow process-exec* (literal (string-append (param "BOX") "/bin/agy")))\n', ''), /process-exec/u],
     ['連外放寬到所有埠', swap('(remote tcp "*:443")', '(remote tcp "*:*")'), /network-outbound/u],
     ['多放連本機', insert('(allow network-outbound (remote tcp "localhost:*"))'), /network-outbound/u],
+    ['拿掉拒絕連本機', swap('(deny network-outbound (remote ip "localhost:*"))\n', ''), /明確拒絕連往本機/u],
+    ['拒絕連本機移到放行之前', swap('(deny network-outbound (remote ip "localhost:*"))\n', '').split('(allow network-outbound (remote tcp "*:443"))').join('(deny network-outbound (remote ip "localhost:*"))\n(allow network-outbound (remote tcp "*:443"))'), /明確拒絕連往本機/u],
     ['開埠放寬到所有位址', swap('(allow network-bind (local tcp "localhost:*"))', '(allow network-bind (local tcp "*:*"))'), /本機連接埠/u],
     ['整個箱子可寫', swap('(allow file-write*\n  (subpath (string-append (param "BOX") "/home"))', '(allow file-write*\n  (subpath (param "BOX"))\n  (subpath (string-append (param "BOX") "/home"))'), /寫入/u],
     ['多一塊寫入', insert('(allow file-write* (subpath "/private/var/db"))'), /寫入/u],
@@ -102,7 +105,7 @@ test('①Seatbelt 規則靜態檢查：正式規則通過；拿掉或放寬任�
 const SEATBELT_USABLE = process.platform === 'darwin'
   && spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true']).status === 0;
 
-test('②啟動前實打：正式規則在本機真的擋住讀寫箱外與連本機埠，箱內 home／tmp 寫得進', { skip: SEATBELT_USABLE ? false : '需要 macOS 的 sandbox-exec' }, async () => {
+test('②啟動前實打：正式規則在本機真的擋住讀寫箱外與連本機埠（含本機 443），箱內 home／tmp 寫得進', { skip: SEATBELT_USABLE ? false : '需要 macOS 的 sandbox-exec' }, async () => {
   const boxDir = tmp('ack-agy-box-');
   const elsewhere = tmp('agy-box-elsewhere-');
   // 「專用登入原位置」用合成檔代替：只要證明箱外那個位置讀不到
@@ -117,6 +120,14 @@ test('②啟動前實打：正式規則在本機真的擋住讀寫箱外與連�
     assert.deepEqual(fs.readdirSync(boxDir).sort(), ['bin', 'home', 'tmp']);
     assert.deepEqual(fs.readdirSync(path.join(boxDir, 'home')), []);
     assert.deepEqual(fs.readdirSync(path.join(boxDir, 'tmp')), []);
+    // 對照：拿掉「拒絕連本機」那一行，箱內連本機 443 就送到了本機（被對方拒絕或連上），不是被箱子擋下
+    const LOOPBACK = '(deny network-outbound (remote ip "localhost:*"))\n';
+    const nc443 = (profile) => spawnSync('/usr/bin/sandbox-exec', ['-p', `${profile}\n(allow process-exec* (literal "/usr/bin/nc"))`, '-D', `BOX=${boxDir}`, '/usr/bin/nc', '-v', '-z', '-G', '3', '127.0.0.1', '443'],
+      { cwd: boxDir, env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8', timeout: 15000 });
+    assert.equal(rl.AGY_SEATBELT_PROFILE.split(LOOPBACK).length, 2, '正式規則裡要恰好有那一行');
+    const without = nc443(rl.AGY_SEATBELT_PROFILE.split(LOOPBACK).join(''));
+    assert.ok(without.status === 0 || /Connection refused/u.test(without.stderr), `對照：沒有那一行時，連線要真的送到本機（實際：退 ${without.status}）`);
+    assert.match(nc443(rl.AGY_SEATBELT_PROFILE).stderr, /Operation not permitted/u, '有那一行：被箱子擋下');
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -129,6 +140,9 @@ test('③預檢的判定：箱外對照做不到、該擋的沒擋、該通的�
   const base = { boxDir, unallowedPort: 54321, outsideRoot, hostHome: '/nonexistent-home', platform: 'darwin' };
   const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
   const no = () => ({ status: 1, stdout: '', stderr: 'Operation not permitted' });
+  const refused443 = (host) => ({ status: 1, stdout: '', stderr: `nc: connectx to ${host} port 443 (tcp) failed: Connection refused` });
+  const boxed443 = (bin, args, host = '') => bin === '/usr/bin/sandbox-exec' && args[4] === '/usr/bin/nc'
+    && args.slice(5).includes('443') && (!host || args.slice(5).includes(host));
   // 照實演：箱外都做得到；箱內只有讀隔離樹、寫 home／tmp 做得到
   const honest = (bin, args) => {
     if (bin === '/usr/bin/sandbox-exec') {
@@ -146,7 +160,8 @@ test('③預檢的判定：箱外對照做不到、該擋的沒擋、該通的�
       return no();
     }
     if (bin === '/bin/cat') return ok(fs.readFileSync(args[0], 'utf8'));
-    if (bin === '/usr/bin/nc') return ok();
+    // 本機 443 照常沒人在聽：箱外連過去是被對方拒絕
+    if (bin === '/usr/bin/nc') return args.includes('443') ? refused443(args[args.length - 2]) : ok();
     return no();
   };
   assert.deepEqual(rl.runAgySeatbeltProbe({ ...base, spawnSyncImpl: honest }), { ok: true }, '照實演要通過，下面的反例才有意義');
@@ -170,6 +185,22 @@ test('③預檢的判定：箱外對照做不到、該擋的沒擋、該通的�
     const r = rl.runAgySeatbeltProbe({ ...base, spawnSyncImpl: impl });
     assert.equal(r.ok, false, label);
     assert.match(r.reason, /沙盒隔離預檢未通過/u, label);
+  }
+  // 本機 443：本機有服務在聽（箱外連得上）也照樣要被箱子擋下才通過
+  const listening443 = (bin, args) => (bin === '/usr/bin/nc' && args.includes('443') ? ok() : honest(bin, args));
+  assert.deepEqual(rl.runAgySeatbeltProbe({ ...base, spawnSyncImpl: listening443 }), { ok: true }, '本機 443 有服務在聽、箱內被擋＝通過');
+  // 反例都要被 443 那一關擋下（斷言原因，免得其實是更早的檢查擋的）
+  const cases443 = {
+    '箱外對照連不到本機 443（不是被對方拒絕）': [(bin, args) => (bin === '/usr/bin/nc' && args.includes('443') ? { status: 1, stdout: '', stderr: `nc: connectx to ${args[args.length - 2]} port 443 (tcp) failed: Network is unreachable` } : honest(bin, args)), /對照組在箱外連不到本機 127\.0\.0\.1 的 443/u],
+    '箱內連本機 443 被對方拒絕（箱子沒擋）': [(bin, args) => (boxed443(bin, args) ? refused443(args[args.length - 2]) : honest(bin, args)), /連往本機 127\.0\.0\.1 的 443 沒被箱子擋下/u],
+    '箱內連得上本機 443': [(bin, args) => (boxed443(bin, args) ? ok() : honest(bin, args)), /連往本機 127\.0\.0\.1 的 443 沒被箱子擋下/u],
+    '只擋 127.0.0.1、沒擋 ::1': [(bin, args) => (boxed443(bin, args, '::1') ? refused443('::1') : honest(bin, args)), /連往本機 ::1 的 443 沒被箱子擋下/u],
+    '箱內 443 退非零、但沒說是被箱子擋下': [(bin, args) => (boxed443(bin, args) ? { status: 1, stdout: '', stderr: '' } : honest(bin, args)), /連往本機 127\.0\.0\.1 的 443 沒被箱子擋下/u],
+  };
+  for (const [label, [impl, reason]] of Object.entries(cases443)) {
+    const r = rl.runAgySeatbeltProbe({ ...base, spawnSyncImpl: impl });
+    assert.equal(r.ok, false, label);
+    assert.match(r.reason, reason, `${label}（實際：${r.reason}）`);
   }
   assert.equal(rl.runAgySeatbeltProbe({ ...base, spawnSyncImpl: honest, profile: rl.AGY_SEATBELT_PROFILE.split('(deny file-read* process-exec* (subpath "/usr/local"))').join('(allow pseudo-tty)\n(deny file-read* process-exec* (subpath "/usr/local"))') }).ok, false, '規則先過靜態檢查');
   assert.equal(rl.runAgySeatbeltProbe({ ...base, unallowedPort: 0, spawnSyncImpl: honest }).ok, false, '沒有合成連接埠就不通過');
