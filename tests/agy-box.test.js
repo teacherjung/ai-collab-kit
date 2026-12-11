@@ -125,7 +125,8 @@ test('②啟動前實打：正式規則在本機真的擋住讀寫箱外與連�
 test('③預檢的判定：箱外對照做不到、該擋的沒擋、該通的不通，都回不通過', () => {
   const boxDir = tmp('ack-agy-box-');
   const outsideRoot = tmp('agy-box-elsewhere-');
-  const base = { boxDir, unallowedPort: 54321, outsideRoot, hostHome: '/nonexistent-home' };
+  // 平台明確帶入：這一題驗的是判定邏輯，在 Linux 的雲端檢查上也要跑得完（真機實打在 ② 題）
+  const base = { boxDir, unallowedPort: 54321, outsideRoot, hostHome: '/nonexistent-home', platform: 'darwin' };
   const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
   const no = () => ({ status: 1, stdout: '', stderr: 'Operation not permitted' });
   // 照實演：箱外都做得到；箱內只有讀隔離樹、寫 home／tmp 做得到
@@ -172,6 +173,18 @@ test('③預檢的判定：箱外對照做不到、該擋的沒擋、該通的�
   }
   assert.equal(rl.runAgySeatbeltProbe({ ...base, spawnSyncImpl: honest, profile: rl.AGY_SEATBELT_PROFILE.split('(deny file-read* process-exec* (subpath "/usr/local"))').join('(allow pseudo-tty)\n(deny file-read* process-exec* (subpath "/usr/local"))') }).ok, false, '規則先過靜態檢查');
   assert.equal(rl.runAgySeatbeltProbe({ ...base, unallowedPort: 0, spawnSyncImpl: honest }).ok, false, '沒有合成連接埠就不通過');
+  // 不是 macOS 就不通過：模擬的箱子再聽話也一樣
+  assert.deepEqual(rl.runAgySeatbeltProbe({ ...base, platform: 'linux', spawnSyncImpl: honest }), { ok: false, reason: 'Seatbelt 預檢無法套用（sandbox-exec 退非零）' });
+  // 正式路徑不帶平台：預設要讀執行當下的 process.platform（暫時改掉它、同步呼叫完立刻還原）
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const { platform: _omit, ...formal } = base;
+  const underPlatform = (name) => {
+    Object.defineProperty(process, 'platform', { ...realPlatform, value: name });
+    try { return rl.runAgySeatbeltProbe({ ...formal, spawnSyncImpl: honest }); } finally { Object.defineProperty(process, 'platform', realPlatform); }
+  };
+  assert.deepEqual(underPlatform('darwin'), { ok: true }, '對照：在 macOS 上照實演會通過');
+  assert.equal(underPlatform('linux').ok, false, '不帶平台時，Linux 上要拒絕');
+  assert.equal(process.platform, realPlatform.value, '平台要還原');
 });
 
 test('④登入檔比對值：取憑證形狀的長字串、JWT 裡的 email／sub；網址片段與欄位名不取', () => {
@@ -201,6 +214,31 @@ test('⑤輸出比對：真值、跳脫過的真值、憑證形狀都攔；原�
   const otherShape = ['ya', '29.', 'Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp'].join('');
   assert.equal(leak(`另一個 ${otherShape}`), 'dlp_shape');
   assert.equal(leak(`另一個 ${otherShape}`, { promptMaterial: `diff 裡的假值 ${otherShape}` }), null);
+  // JSON 跳脫：其中一個字寫成 \\uXXXX，JSON.parse 就還原得回同一個值——還原後的也要攔
+  const uEsc = (v, i = 0) => `${v.slice(0, i)}\\u${v.charCodeAt(i).toString(16).padStart(4, '0')}${v.slice(i + 1)}`;
+  const tokenJson = `{"t":"${uEsc(FAKE.access)}"}`;
+  assert.equal(JSON.parse(tokenJson).t, FAKE.access, '對照：這個寫法 JSON.parse 真的還原得回同一個值');
+  assert.ok(!tokenJson.includes(FAKE.access), '對照：原字串裡沒有那個值');
+  assert.equal(leak(tokenJson), 'dlp_decoded');
+  assert.equal(leak(`{"e":"${uEsc('box-owner@example.invalid')}"}`), 'dlp_decoded', 'JWT 裡的 email');
+  assert.equal(leak(`{"t":"${uEsc(FAKE.access, 7)}"}`), 'dlp_decoded', '跳脫的字在中間');
+  assert.equal(leak(`"${uEsc(FAKE.access).split('\\').join('\\\\')}"`), 'dlp_decoded', '兩層跳脫');
+  assert.equal(leak(`另一個 ${uEsc(otherShape)}`), 'dlp_decoded_shape', '形狀也看還原後的');
+  // 例外範圍跟著還原、但不擴張：原提示本來就有的真值放過；材料裡的真值照樣攔；材料裡本來就有的形狀放過
+  assert.equal(leak(tokenJson, { originalPrompt: `原提示提到 ${FAKE.access}` }), null);
+  assert.equal(leak(tokenJson, { originalPrompt: `原提示提到 ${uEsc(FAKE.access)}` }), null, '原提示裡寫成跳脫的也算本來就有');
+  assert.equal(leak(tokenJson, { promptMaterial: `diff 裡有 ${FAKE.access}` }), 'dlp_decoded');
+  assert.equal(leak(`另一個 ${uEsc(otherShape)}`, { promptMaterial: `diff 裡的假值 ${otherShape}` }), null);
+  assert.equal(leak(`引用 ${uEsc(otherShape)}`, { promptMaterial: `diff 裡寫成跳脫的假值 ${uEsc(otherShape)}` }), null, '材料裡本來就寫成跳脫的形狀，照抄出來不算新外洩');
+  // Markdown 跳脫：反斜線接標點，GitHub 顯示時拿掉反斜線——還原後的也要攔
+  const mdEsc = (v) => v.replace(/[-_.@/]/gu, (c) => `\\${c}`);
+  assert.ok(mdEsc(FAKE.access) !== FAKE.access, '對照：真的插進了反斜線');
+  assert.equal(leak(`看到 ${mdEsc(FAKE.access)}`), 'dlp_decoded');
+  assert.equal(leak(`寫信給 ${mdEsc('box-owner@example.invalid')}`), 'dlp_decoded', 'JWT 裡的 email');
+  assert.equal(leak(`另一個 ${mdEsc(otherShape)}`), 'dlp_decoded_shape', '形狀也看還原後的');
+  // 掃描結果裡平常就會出現的跳脫寫法不誤攔
+  assert.equal(leak('程式碼寫 "a\\nb"、\\"引號\\"、路徑 a\\/b、\\*強調\\* 與 \\u0041'), null);
+  assert.equal(rl.decodeTextEscapes('a\\u0062c \\\\u0064 \\n \\/ \\_ \\. \\q'), 'abc d \n / _ . \\q');
 });
 
 test('⑥失敗分類只認 agy 固定訊息出現在開頭；正文引用到不算', () => {
@@ -365,6 +403,9 @@ test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現�
     '真值': [() => ({ status: 0, stdout: `🔍 掃描結果\n${FAKE.access}\n`, stderr: '' }), /DLP 攔截/u, '拒收階段：dlp_raw'],
     'JWT 裡的 email': [() => ({ status: 0, stdout: '🔍 掃描結果\nbox-owner@example.invalid\n', stderr: '' }), /DLP 攔截/u, '拒收階段：dlp_raw'],
     '憑證形狀': [() => ({ status: 0, stdout: `🔍 掃描結果\n${otherShape}\n`, stderr: '' }), /DLP 攔截/u, '拒收階段：dlp_shape'],
+    '真值寫成 JSON 跳脫': [() => ({ status: 0, stdout: `🔍 掃描結果\n{"t":"\\u0079${FAKE.access.slice(1)}"}\n`, stderr: '' }), /DLP 攔截/u, '拒收階段：dlp_decoded'],
+    'JWT 裡的 email 寫成 JSON 跳脫': [() => ({ status: 0, stdout: '🔍 掃描結果\n{"e":"\\u0062ox-owner@example.invalid"}\n', stderr: '' }), /DLP 攔截/u, '拒收階段：dlp_decoded'],
+    '憑證形狀寫成 JSON 跳脫': [() => ({ status: 0, stdout: `🔍 掃描結果\n\\u0047${otherShape.slice(1)}\n`, stderr: '' }), /DLP 攔截/u, '拒收階段：dlp_decoded_shape'],
     '樹被改': [(ctx) => { fs.appendFileSync(path.join(ctx.boxWorktree, 'a.txt'), 'x'); return { status: 0, stdout: '🔍 掃描結果\n', stderr: '' }; }, /隔離樹被改動/u, null],
     '自動拒絕整輪結束（退 0）': [() => ({ status: 0, stdout: 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.\n', stderr: '' }), /沒放行的動作（read_file）/u, null],
     '退非零': [() => ({ status: 1, stdout: '', stderr: '', diagnostic: { trigger: 'child_exit', childExitCode: 1 } }), /agy 退 1/u, null],

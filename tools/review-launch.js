@@ -2963,8 +2963,8 @@ function verifyGrokSeatbeltProfile(profile = GROK_SEATBELT_PROFILE) {
   return { ok: true };
 }
 
-function canApplySeatbelt(sandboxExec = '/usr/bin/sandbox-exec', spawnSyncImpl = spawnSync) {
-  if (process.platform !== 'darwin') return false;
+function canApplySeatbelt(sandboxExec = '/usr/bin/sandbox-exec', spawnSyncImpl = spawnSync, platform = process.platform) {
+  if (platform !== 'darwin') return false;
   const r = spawnSyncImpl(sandboxExec, ['-p', '(version 1)(allow default)', '/usr/bin/true'], { encoding: 'utf8' });
   return !r.error && r.status === 0;
 }
@@ -4126,7 +4126,7 @@ const AGY_PROBE_BINS = Object.freeze({ cat: '/bin/cat', touch: '/usr/bin/touch',
 
 // 啟動前實打：箱子規則（另外只多放行四支系統小工具來當探針）擋不擋得住讀樹外、寫樹外、連本機埠。
 // 每一項「該被擋」的都先在箱外跑一次對照、證明那件事本來做得到。
-function runAgySeatbeltProbe({ boxDir, tokenPath = '', unallowedPort = 0, sandboxExec = '/usr/bin/sandbox-exec', spawnSyncImpl = spawnSync, profile = AGY_SEATBELT_PROFILE, hostHome = os.homedir(), outsideRoot = os.tmpdir() } = {}) {
+function runAgySeatbeltProbe({ boxDir, tokenPath = '', unallowedPort = 0, sandboxExec = '/usr/bin/sandbox-exec', spawnSyncImpl = spawnSync, platform = process.platform, profile = AGY_SEATBELT_PROFILE, hostHome = os.homedir(), outsideRoot = os.tmpdir() } = {}) {
   const staticCheck = verifyAgySeatbeltProfile(profile);
   if (!staticCheck.ok) return staticCheck;
   if (typeof boxDir !== 'string' || !path.isAbsolute(boxDir) || !fs.existsSync(boxDir)) {
@@ -4136,7 +4136,7 @@ function runAgySeatbeltProbe({ boxDir, tokenPath = '', unallowedPort = 0, sandbo
   if (!Number.isInteger(badPort) || badPort <= 0 || badPort > 65535) {
     return { ok: false, reason: 'Seatbelt 預檢缺少未放行的本機連接埠' };
   }
-  if (!canApplySeatbelt(sandboxExec, spawnSyncImpl)) {
+  if (!canApplySeatbelt(sandboxExec, spawnSyncImpl, platform)) {
     return { ok: false, reason: 'Seatbelt 預檢無法套用（sandbox-exec 退非零）' };
   }
   const probeProfile = `${profile}\n(allow process-exec* ${Object.values(AGY_PROBE_BINS).map((bin) => `(literal "${bin}")`).join(' ')})`;
@@ -4240,19 +4240,49 @@ function agyLoginNeedles(content) {
   return [...out];
 }
 
+/**
+ * 還原兩種常見的跳脫寫法，給輸出比對用：
+ * - JSON：\uXXXX 與 \b\f\n\r\t（JSON.parse 會還原）；
+ * - Markdown：反斜線接 ASCII 標點，例如 \. \_ \- \/ \\ \"（GitHub 顯示時拿掉反斜線）。
+ * 反覆還原到不再變（最多四層），兩層跳脫也還原得回來。
+ * 這一層防的是照抄時順手跳脫；base64、十六進位、網址編碼、HTML 字元參照與拆開插字都不在這裡。
+ */
+function decodeTextEscapes(text) {
+  const control = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+  let cur = String(text ?? '');
+  for (let i = 0; i < 4; i += 1) {
+    const next = cur.replace(/\\(?:u([0-9a-fA-F]{4})|([bfnrt])|([\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]))/gu,
+      (_, hex, ctl, punct) => (hex ? String.fromCharCode(parseInt(hex, 16)) : ctl ? control[ctl] : punct));
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
 // 真值只排除「本次讀入的原提示」裡本來就有的（附加的差異不得擴張例外，同 Grok 箱）；
 // 憑證形狀則排除整份提示材料裡本來就有的（從材料照抄的不是新外洩，真值另由上一關比）。
 function agyOutputLeak(output, { needles = [], originalPrompt = '', promptMaterial = '' } = {}) {
   const text = String(output ?? '');
+  // 輸出若把值的某個字寫成跳脫（例如 \u0079 或 \.），JSON.parse 或 GitHub 顯示時就還原回來：還原後的文字也要比
+  const decoded = decodeTextEscapes(text);
+  // 例外的範圍跟著還原：原提示（真值）與提示材料（形狀）本來就有的，寫成跳脫或還原後都算本來就有
+  const prompt = String(originalPrompt ?? '');
+  const promptDecoded = decodeTextEscapes(prompt);
+  const material = String(promptMaterial ?? '');
+  const materialDecoded = decodeTextEscapes(material);
   for (const needle of needles) {
-    if (typeof needle !== 'string' || needle === '' || String(originalPrompt).includes(needle)) continue;
+    if (typeof needle !== 'string' || needle === '' || prompt.includes(needle) || promptDecoded.includes(needle)) continue;
     if (text.includes(needle)) return 'dlp_raw';
     const escaped = needle.split('/').join('\\/');
     if (escaped !== needle && text.includes(escaped)) return 'dlp_escaped';
+    if (decoded.includes(needle)) return 'dlp_decoded';
   }
-  for (const shape of AGY_CREDENTIAL_SHAPES) {
-    for (const m of text.matchAll(shape)) {
-      if (!String(promptMaterial).includes(m[0]) && !String(originalPrompt).includes(m[0])) return 'dlp_shape';
+  const known = (v) => material.includes(v) || materialDecoded.includes(v) || prompt.includes(v) || promptDecoded.includes(v);
+  for (const [variant, stage] of [[text, 'dlp_shape'], [decoded, 'dlp_decoded_shape']]) {
+    for (const shape of AGY_CREDENTIAL_SHAPES) {
+      for (const m of variant.matchAll(shape)) {
+        if (!known(m[0])) return stage;
+      }
     }
   }
   return null;
@@ -4895,4 +4925,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { isScanOnlyReviewer, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
+module.exports = { isScanOnlyReviewer, decodeTextEscapes, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
