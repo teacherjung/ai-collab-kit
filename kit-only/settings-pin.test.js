@@ -64,9 +64,10 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.equal(s.scanner.source, 'Antigravity CLI');
   assert.equal(s.scanner.isolation, undefined, '不再設定 scanner.isolation');
   assert.ok(s.scanner.tool.includes('node tools/review-launch.js --scan <編號>'), '掃描入口統一為 review-launch.js --scan');
-  assert.ok(
-    s.scanner.command.startsWith('cd {scanTree} && prompt="$(cat {promptFile})" && [ -n "$prompt" ] && agy -p '),
-    '預設掃描指令在掃描樹裡起 agy（先讀提示檔、判空）',
+  assert.equal(
+    s.scanner.command,
+    'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.5.29',
+    '預設掃描指令走 --agy-exec 隔離箱（擁有者 2026-12-09 選 a）；--agy-version 是實測過的那一版',
   );
   const grokRev = s.reviewers.find((r) => r.participant === 'Grok');
   // 換掉預設之後 Grok 仍可帶 --scanner Grok 起：由複審樣板推出來的掃描指令要跟原本登記的那一行逐字相同

@@ -35,7 +35,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { gitEnv } = require('../tools/git-env.js');
-const { main, launch, close, post, prepareVerdict, scanPost, scanClose, prepareScan, unwrapScanOutput, resolveScannerSpec, deriveScanCommand, stripGrokPreamble, splitCommandArgs, defaultRunPost, defaultRunExec, substitute, fill, promptPart, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, materializeIsolatedGitRepo, runGrokExec, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, FILL, SCAN_FILL, SCAN_TEMPLATE, SAFE, LaunchError } = require('../tools/review-launch.js');
+const { main, launch, isScanOnlyReviewer, close, post, prepareVerdict, scanPost, scanClose, prepareScan, unwrapScanOutput, resolveScannerSpec, deriveScanCommand, stripGrokPreamble, splitCommandArgs, defaultRunPost, defaultRunExec, substitute, fill, promptPart, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, materializeIsolatedGitRepo, runGrokExec, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, FILL, SCAN_FILL, SCAN_TEMPLATE, SAFE, LaunchError } = require('../tools/review-launch.js');
 const { evaluate: evaluateVerdicts, VERDICTS } = require('../tools/gates/check-review-verdicts.js');
 const { read: readSettings } = require('../tools/build-settings.js');
 const { PlatformError } = require('../tools/platform.js');
@@ -6404,4 +6404,26 @@ test('unwrapScanOutput / prepareVerdict / prepareScan：支援 agy --output-form
       /JSON 標示執行失敗（status 非 SUCCESS 或 response 為空），不代貼/u,
     );
   }
+});
+
+test('只做掃描的那一列：複審指令留「未設定」＝設定檢查不算漏填、送審產生器開樹與問平台之前就拒絕；不是掃描者的列照舊算漏填', () => {
+  const scanOnly = { participant: 'Beta', strongest: 'm-strong', second: 'm-second', maxEffort: 'max', autoMode: 'ultra', source: 'beta CLI', launch: '只掃描', command: '未設定', machine: 'x', promptOnly: 'x', verified: '' };
+  const s = settingsFor({
+    reviewers: [scanOnly],
+    scanner: { participant: 'Beta', tool: 'beta', source: 'beta CLI', strongest: 'm-strong', maxEffort: 'max', command: 'beta scan --model {model} --effort {effort} -C {scanTree} < {promptFile} > {outFile}' },
+  });
+  assert.equal(isScanOnlyReviewer(s, scanOnly), true);
+  assert.deepEqual(templateProblems(s), []);
+  const dir = tmp('review-launch-scan-only-');
+  const asked = [];
+  assert.throws(
+    () => launch('1', 'Beta', { settings: s, dir, platform: { ask: (op) => { asked.push(op); throw new Error('不該問平台'); } } }),
+    /「Beta」在本專案只登記為掃描者/u,
+  );
+  assert.deepEqual(asked, []);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  // 同一列換成不是掃描者：未設定＝漏填
+  const notScanner = settingsFor({ reviewers: [scanOnly], scanner: { tool: '無' } });
+  assert.equal(isScanOnlyReviewer(notScanner, scanOnly), false);
+  assert.match(templateProblems(notScanner).join('\n'), /「Beta」的 command 還沒填/u);
 });
