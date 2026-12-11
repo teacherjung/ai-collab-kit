@@ -278,6 +278,7 @@ async function runBox({ repoInfo = repo(), version = '1.5.29', probe = { ok: tru
       seen.treeA = fs.readFileSync(path.join(ctx.boxWorktree, 'a.txt'), 'utf8');
       seen.loginCopy = fs.readFileSync(ctx.boxTokenPath, 'utf8');
       seen.loginMode = fs.statSync(ctx.boxTokenPath).mode & 0o777;
+      seen.boxMode = fs.statSync(ctx.boxDir).mode & 0o777;
       return agy ? agy(ctx) : { status: 0, stdout: `🔍 掃描結果\n- 看過 ${ctx.boxWorktree}/a.txt\n`, stderr: '' };
     },
   });
@@ -324,6 +325,7 @@ test('⑨正式啟動端：工作目錄、單次設定、提示材料、登入�
   // 登入複本：內容原樣、只有自己讀寫；跑完隨箱刪
   assert.equal(seen.loginCopy, FAKE.file);
   assert.equal(seen.loginMode, 0o600);
+  assert.equal(seen.boxMode, 0o700, '箱子只有本人帳號進得去（被強制結束、來不及收箱時，留下的登入複本也只有本人讀得到）');
   assert.equal(seen.removed.length, 1);
   assert.deepEqual(seen.boxesLeft, []);
   // 公開輸出：箱內絕對路徑改成樹內相對路徑

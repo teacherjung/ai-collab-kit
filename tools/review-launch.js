@@ -4036,7 +4036,8 @@ function stripGrokPreamble(rawOutput) {
 // - cwd 固定是隔離樹：agy 對 cwd 裡的檔不問權限就讀，所以 cwd 絕不能是箱子根目錄。
 // - 拒絕規則蓋過允許規則與 cwd：箱內家目錄、bin、tmp 明列 read_file 拒絕。
 // - 隔離樹裡的符號連結不得指出樹（拒絕啟動）。
-// 守不到的範圍照實寫在 settings.json reviewers 的 Antigravity 列（promptOnly）。
+// 守不到的範圍照實寫在 settings.json reviewers 的 Antigravity 列（promptOnly）；其中一項：被強制結束（收不到訊號）時
+// finally 不會跑，箱子連同登入複本留在暫存區（mkdtemp 建的資料夾只有本人帳號讀得到）。
 // 相對家目錄的位置：開工體檢（tools/preflight.js）用它自己的家目錄參數算同一個位置，兩邊不各寫一份
 const AGY_LOGIN_HOME_REL = path.join('.local', 'share', 'ai-collab-kit', 'agy-box-home');
 const AGY_BIN_REL = path.join('.local', 'bin', 'agy');
