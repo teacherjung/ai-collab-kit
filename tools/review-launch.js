@@ -4512,7 +4512,7 @@ async function runAgyExec(argv, deps = {}) {
     if (!fs.lstatSync(tokenPath).isFile()) return refuse('箱子專用的登入檔不是一般檔案（不跟隨符號連結）');
     tokenBuf = fs.readFileSync(tokenPath);
   } catch (e) {
-    if (e && e.code === 'ENOENT') return refuse('找不到箱子專用的登入（擁有者要先照 README 那一行指令登入一次）');
+    if (e && e.code === 'ENOENT') return refuse('找不到箱子專用的登入（擁有者要先照協作套件 README 掃描那一項的一行指令登入一次）');
     return refuse('讀不到箱子專用的登入檔');
   }
   const needles = agyLoginNeedles(tokenBuf);
@@ -4585,7 +4585,7 @@ async function runAgyExec(argv, deps = {}) {
     // agy 會自己更新；箱子的放行範圍是對著量過的那一版定的，版本不同就不啟動。
     const seenVersion = versionFn({ sandboxExec, profile, boxDir, boxAgyBin, env: childEnv, spawnSyncImpl });
     if (seenVersion !== parsed.agyVersion) {
-      return refuse(`agy 版本 ${seenVersion || '讀不到'} 跟設定登記、量過的 ${parsed.agyVersion} 不同（先照 README 重量箱子，再改設定的 --agy-version）`);
+      return refuse(`agy 版本 ${seenVersion || '讀不到'} 跟設定登記、量過的 ${parsed.agyVersion} 不同（先照協作套件 README 掃描那一項重量箱子，再改設定的 --agy-version）`);
     }
 
     const metaDir = path.dirname(outPath);
@@ -4688,9 +4688,14 @@ async function runAgyExec(argv, deps = {}) {
     const output = String(runResult.stdout || '');
     if (output.trim() === '') return noResult('agy 沒有輸出');
     // agy 可能在掃描中換新存取權杖、寫回箱內那一份（箱內 home 可寫、連得到 Google）：比對值也要涵蓋寫回後的內容（#141 掃描第 4 條）。
-    // 不跟隨符號連結；不在了就只用原本的比對值。
+    // 從箱內 home 起逐段用 lstat 查，哪一段都不跟隨符號連結：home 底下箱內都寫得動，只查最後一段的話，中間哪一層被換成
+    // 指向箱外的連結，這裡（箱外）就會跟著讀到箱外的檔，或讀不到而當成登入已刪（理財 #766 掃描第 1 條）。
+    // 哪一層不在了＝跟登入被刪一樣，只用原本的比對值。查完到讀之間，箱內若還有程序在跑、換掉了某一層，這裡接不住。
     let runNeedles = needles;
     try {
+      const tokenDirs = [boxHome];
+      for (const part of path.dirname(AGY_TOKEN_REL).split(path.sep)) tokenDirs.push(path.join(tokenDirs[tokenDirs.length - 1], part));
+      if (!tokenDirs.every((dir) => fs.lstatSync(dir).isDirectory())) return noResult('掃描後箱內登入所在的資料夾不是一般資料夾（不跟隨符號連結），無法比對輸出');
       if (!fs.lstatSync(boxTokenPath).isFile()) return noResult('掃描後箱內登入不是一般檔案，無法比對輸出');
       runNeedles = [...new Set([...needles, ...agyLoginNeedles(fs.readFileSync(boxTokenPath))])];
     } catch (e) {
