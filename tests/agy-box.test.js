@@ -8,8 +8,9 @@
 //   ③預檢的判定（假的 spawnSync）：箱外對照做不到、該擋的沒擋、該通的不通＝不通過。
 //   ④登入檔比對值、⑤輸出比對、⑥失敗分類、⑦指出樹外的符號連結、⑧參數解析。
 //   ⑨正式啟動端（假的 agy）：工作目錄是隔離樹、單次設定只准讀隔離樹與提示檔且明列拒絕箱內 home、提示附上 diff 與檔案清單、
-//     登入複本最後才放進箱、跑完箱子刪掉、輸出的箱內路徑改成相對路徑；版本不符、預檢不過、登入檔不在、樹裡有指出樹外的
-//     符號連結＝不啟動；登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束＝不寫結果。
+//     登入複本最後才放進箱、跑完箱子刪掉、提示裡的宿主掃描樹路徑換成隔離樹（拿掉 /private 的寫法也換）、輸出的箱內路徑改成
+//     相對路徑（標點前多出的反斜線也認得）；版本不符、預檢不過、登入檔不在、樹裡有指出樹外的符號連結＝不啟動；登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束、
+//     改寫之後還原跳脫仍看得到箱子或宿主掃描樹的路徑＝不寫結果。
 // ⚠️ 守不到的：agy 自己的權限引擎在執行期是否照單次設定擋、模型會不會照提示只讀樹、網路搜尋（關不掉）——
 //    這些是實測與已登記的限制，記在 settings.json reviewers 的 Antigravity 列 verified／promptOnly，不是考題。
 //    假憑證一律在執行期拼出來：原始碼裡不放憑證形狀的字面字串。
@@ -550,26 +551,34 @@ test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現�
 });
 
 // 理財 #766 r1 R1：掃描留言是公開的，箱內路徑照抄時在標點前多了反斜線也要改成相對路徑；改寫不到、或寫出宿主掃描樹路徑的，不寫出結果。
-// 原字串的改寫由上面題名關鍵字「正式啟動端：工作目錄」那題守；本題只守跳脫寫法與最後一關。
+// 原字串的改寫由上面題名關鍵字「正式啟動端：工作目錄」那題守；本題守跳脫寫法、四種改寫的每一種與最後一關。
+const noPrivate = (p) => p.replace(/^\/private\//u, '/');
 test('⑨公開前的路徑改寫：標點前多了反斜線的箱內路徑也改成相對路徑；還原跳脫後仍看得到箱子或宿主掃描樹的路徑就不寫出結果', async () => {
   const md = (p) => p.replace(/[-_.]/gu, (c) => `\\${c}`);
   const json = (p) => p.split('/').join('\\/');
   const twice = (p) => p.replace(/[-_./]/gu, (c) => `\\\\${c}`);
+  // [agy 寫出的樣子, 夾具瞄準的箱內路徑, 公開時應該變成的樣子]
   const rewritten = {
-    'Markdown 跳脫': (ctx) => `${md(ctx.boxWorktree)}/a.txt`,
-    'JSON 跳脫': (ctx) => `${json(ctx.boxWorktree)}\\/a.txt`,
-    '兩種疊在一起': (ctx) => `${json(md(ctx.boxWorktree))}\\/a.txt`,
-    '兩個反斜線': (ctx) => `${twice(ctx.boxWorktree)}/a.txt`,
-    '拿掉 /private 的寫法加 Markdown 跳脫': (ctx) => `${md(ctx.boxWorktree.replace(/^\/private\//u, '/'))}/a.txt`,
+    'Markdown 跳脫': [(ctx) => `${md(ctx.boxWorktree)}/a.txt`, (ctx) => ctx.boxWorktree, 'a.txt'],
+    'JSON 跳脫': [(ctx) => `${json(ctx.boxWorktree)}\\/a.txt`, (ctx) => ctx.boxWorktree, 'a.txt'],
+    '兩種疊在一起': [(ctx) => `${json(md(ctx.boxWorktree))}\\/a.txt`, (ctx) => ctx.boxWorktree, 'a.txt'],
+    '兩個反斜線': [(ctx) => `${twice(ctx.boxWorktree)}/a.txt`, (ctx) => ctx.boxWorktree, 'a.txt'],
+    '拿掉 /private 的寫法加 Markdown 跳脫': [(ctx) => `${md(noPrivate(ctx.boxWorktree))}/a.txt`, (ctx) => ctx.boxWorktree, 'a.txt'],
+    // 四種改寫的另外三種（#143 掃描第 2 條）：隔離樹本身、提示檔（檔名裡的點也跳脫）、箱子裡的其他位置
+    '隔離樹本身（Markdown 跳脫）': [(ctx) => `${md(ctx.boxWorktree)} 底下`, (ctx) => ctx.boxWorktree, '. 底下'],
+    '提示檔（Markdown 跳脫，檔名的點也跳脫）': [(ctx) => md(ctx.boxPromptFile), (ctx) => ctx.boxPromptFile, '（提示檔）'],
+    // 只換箱子那一段：後面接的 \/home 不屬於箱子路徑，照原樣留著
+    '箱子裡的其他位置（JSON 跳脫）': [(ctx) => `${json(ctx.boxDir)}\\/home`, (ctx) => ctx.boxDir, '（箱子）\\/home'],
   };
-  for (const [label, form] of Object.entries(rewritten)) {
+  for (const [label, [form, target, want]] of Object.entries(rewritten)) {
     const { result, seen } = await runBox({ agy: (ctx) => ({ status: 0, stdout: `🔍 掃描結果\n- 看過 ${form(ctx)}\n`, stderr: '' }) });
-    // 對照：夾具真的是跳脫過的寫法（原字串比對認不得），還原後才是箱內路徑
+    // 對照：夾具真的是原字串比對認不得的寫法，還原後才是箱內路徑
     const written = form(seen.ctx);
-    assert.ok(!written.includes(seen.ctx.boxWorktree.replace(/^\/private\//u, '/')), `${label}：夾具要是原字串比對認不得的寫法`);
-    assert.ok(rl.decodeTextEscapes(written).endsWith(`${seen.ctx.boxWorktree.replace(/^\/private\//u, '/')}/a.txt`), `${label}：夾具還原後要是箱內路徑`);
+    const aimed = noPrivate(target(seen.ctx));
+    assert.ok(!written.includes(aimed), `${label}：夾具要是原字串比對認不得的寫法`);
+    assert.ok(rl.decodeTextEscapes(written).includes(aimed), `${label}：夾具還原後要是箱內路徑`);
     assert.equal(result.code, 0, `${label}：${result.lines.join('\n')}`);
-    assert.equal(seen.out, '🔍 掃描結果\n- 看過 a.txt\n', label);
+    assert.equal(seen.out, `🔍 掃描結果\n- 看過 ${want}\n`, label);
   }
   // 改寫不到的寫法與宿主掃描樹的路徑：最後一關擋下
   const uniSlash = ['\\', 'u', '002f'].join('');
@@ -577,6 +586,8 @@ test('⑨公開前的路徑改寫：標點前多了反斜線的箱內路徑也�
     'Unicode 四碼跳脫把斜線整個字換掉': (ctx) => `${ctx.boxWorktree.split('/').join(uniSlash)}${uniSlash}a.txt`,
     '宿主掃描樹的路徑（原字串）': (ctx, repoInfo) => `${repoInfo.dir}/a.txt`,
     '宿主掃描樹的路徑（Markdown 跳脫）': (ctx, repoInfo) => `${md(repoInfo.dir)}/a.txt`,
+    // 在 macOS 上 repo() 的路徑是 /private 開頭，這一種才跟原字串不同（#143 掃描第 2 條）
+    '宿主掃描樹的路徑（拿掉 /private 的寫法）': (ctx, repoInfo) => `${noPrivate(repoInfo.dir)}/a.txt`,
   };
   for (const [label, form] of Object.entries(refused)) {
     const repoInfo = repo();
@@ -587,6 +598,29 @@ test('⑨公開前的路徑改寫：標點前多了反斜線的箱內路徑也�
     assert.equal(seen.spawned, true, label);
     assert.equal(seen.out, null, `${label}：不可寫出結果`);
     assert.deepEqual(seen.boxesLeft, [], `${label}：箱子要刪掉`);
-    assert.ok(result.lines.every((line) => !line.includes(seen.ctx.boxDir) && !line.includes(repoInfo.dir)), `${label}：訊息不可帶出路徑`);
+    assert.ok(result.lines.every((line) => !line.includes(seen.ctx.boxDir) && !line.includes(noPrivate(repoInfo.dir))), `${label}：訊息不可帶出路徑`);
   }
+});
+
+test('⑨提示裡的宿主掃描樹路徑：拿掉 /private 的寫法也換成隔離樹（跟公開前的最後一關用同一組寫法；#143 掃描第 1 條）', async () => {
+  const repoInfo = repo();
+  // 在 macOS 上這兩種寫法才不同；別的平台兩者相同，本題退化成原字串那一種
+  const { result, seen } = await runBox({ repoInfo, promptText: `請掃描 ${noPrivate(repoInfo.dir)} 這棵樹\n` });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  assert.ok(seen.prompt.startsWith(`請掃描 ${seen.ctx.boxWorktree} 這棵樹\n`), '拿掉 /private 的宿主掃描樹路徑也要換成隔離樹');
+});
+
+test('⑨路徑改寫的比對式：標點前可多反斜線；反斜線本身不加，路徑裡連著的反斜線不會變成相鄰的無界量詞（#143 掃描第 3 條）', () => {
+  const once = (text) => new RegExp(rl.backslashTolerantPattern(text).source, 'u');
+  const bs = '\\';
+  // 標點前多出的反斜線吃得下
+  assert.ok(once('/tmp/a-b').test(`${bs}/tmp${bs}/a${bs}-b`));
+  assert.ok(once('/tmp/a-b').test(`${bs}${bs}/tmp/a-b`));
+  // 路徑本身的反斜線只認原樣：一個、連著三個都照樣比得到；前面多出來的反斜線不吃（交給最後一關擋）
+  assert.ok(once(`/tmp/a${bs}b`).test(`/tmp/a${bs}b`));
+  assert.ok(once(`/tmp/a${bs.repeat(3)}b`).test(`/tmp/a${bs.repeat(3)}b`));
+  assert.equal(once(`/tmp/a${bs}b`).test(`/tmp/a${bs}${bs}b`), false);
+  // 比對式本身：路徑裡那一串反斜線前後都沒有量詞
+  const source = rl.backslashTolerantPattern(`/tmp/a${bs.repeat(3)}b`).source;
+  assert.equal(source.slice(source.indexOf('a')).includes('*'), false, source);
 });
