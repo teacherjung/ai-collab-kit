@@ -9,7 +9,7 @@
 //   ④登入檔比對值、⑤輸出比對、⑥失敗分類、⑦指出樹外的符號連結、⑧參數解析。
 //   ⑨正式啟動端（假的 agy）：工作目錄是隔離樹、單次設定只准讀隔離樹與提示檔且明列拒絕箱內 home、提示附上 diff 與檔案清單、
 //     登入複本最後才放進箱、跑完箱子刪掉、提示裡的宿主掃描樹路徑換成隔離樹（拿掉 /private 的寫法也換）、輸出的箱內路徑改成
-//     相對路徑（標點前多出的反斜線也認得）；版本不符、預檢不過、登入檔不在、樹裡有指出樹外的符號連結＝不啟動；登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束、
+//     相對路徑（標點前多出的反斜線也認得）；版本不符、預檢不過、登入檔不在、樹裡有指出樹外的符號連結、暫存區或掃描樹的路徑本身含反斜線＝不啟動；登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束、
 //     改寫之後還原跳脫仍看得到箱子或宿主掃描樹的路徑＝不寫結果。
 // ⚠️ 守不到的：agy 自己的權限引擎在執行期是否照單次設定擋、模型會不會照提示只讀樹、網路搜尋（關不掉）——
 //    這些是實測與已登記的限制，記在 settings.json reviewers 的 Antigravity 列 verified／promptOnly，不是考題。
@@ -35,8 +35,10 @@ function sh(cwd, ...args) {
   return r.stdout.trim();
 }
 /** 暫存倉庫：基底一顆、受審版本一顆；headSetup 可在受審版本多放東西（例如符號連結）。 */
-function repo(headSetup = null) {
-  const dir = tmp('agy-box-repo-');
+function repo(headSetup = null, { under = null } = {}) {
+  // under：倉庫放在暫存資料夾底下這個名字的子資料夾（例如名字含反斜線的路徑）
+  const dir = under ? path.join(tmp('agy-box-repo-'), under) : tmp('agy-box-repo-');
+  if (under) fs.mkdirSync(dir);
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, 'config', 'maintenance.auto', 'false');
   sh(dir, 'config', 'gc.auto', '0');
@@ -383,10 +385,10 @@ test('⑧參數解析：只收掃描模式、七個參數都要、版本要三�
 });
 
 /** 正式啟動端的一場：假的 agy、假的預檢與版本；登入檔是假憑證。回傳結果與觀察到的東西。 */
-async function runBox({ repoInfo = repo(), version = '1.5.29', probe = { ok: true }, agy = null, tokenFile = FAKE.file, promptText = null } = {}) {
+async function runBox({ repoInfo = repo(), version = '1.5.29', probe = { ok: true }, agy = null, tokenFile = FAKE.file, promptText = null, boxesName = 'boxes' } = {}) {
   const work = tmp('agy-box-run-');
   const loginHome = path.join(work, 'login');
-  const tmpRoot = path.join(work, 'boxes');
+  const tmpRoot = path.join(work, boxesName);
   fs.mkdirSync(tmpRoot);
   if (tokenFile !== null) {
     fs.mkdirSync(path.join(loginHome, '.gemini', 'antigravity-cli'), { recursive: true });
@@ -398,7 +400,7 @@ async function runBox({ repoInfo = repo(), version = '1.5.29', probe = { ok: tru
   const promptFile = path.join(scanDir, 'prompt.md');
   fs.writeFileSync(promptFile, promptText ?? `請掃描 ${repoInfo.dir} 這棵樹\n`);
   const outFile = path.join(scanDir, 'output.log');
-  const seen = { spawned: false, removed: [] };
+  const seen = { spawned: false, removed: [], tmpRoot };
   const result = await rl.runAgyExec([
     '--mode', 'scan', '--cwd', repoInfo.dir, '--model', 'gemini-4-neon-xhigh', '--reasoning-effort', 'xhigh',
     '--prompt-file', promptFile, '--out', outFile, '--agy-version', '1.5.29',
@@ -616,11 +618,43 @@ test('⑨路徑改寫的比對式：標點前可多反斜線；反斜線本身�
   // 標點前多出的反斜線吃得下
   assert.ok(once('/tmp/a-b').test(`${bs}/tmp${bs}/a${bs}-b`));
   assert.ok(once('/tmp/a-b').test(`${bs}${bs}/tmp/a-b`));
-  // 路徑本身的反斜線只認原樣：一個、連著三個都照樣比得到；前面多出來的反斜線不吃（交給最後一關擋）
+  // 路徑本身的反斜線只認原樣：一個、連著三個都照樣比得到；前面多出來的反斜線不吃（這種路徑啟動前就拒絕，見題名關鍵字「路徑本身含反斜線（暫存區或掃描樹）」）
   assert.ok(once(`/tmp/a${bs}b`).test(`/tmp/a${bs}b`));
   assert.ok(once(`/tmp/a${bs.repeat(3)}b`).test(`/tmp/a${bs.repeat(3)}b`));
   assert.equal(once(`/tmp/a${bs}b`).test(`/tmp/a${bs}${bs}b`), false);
   // 比對式本身：路徑裡那一串反斜線前後都沒有量詞
   const source = rl.backslashTolerantPattern(`/tmp/a${bs.repeat(3)}b`).source;
   assert.equal(source.slice(source.indexOf('a')).includes('*'), false, source);
+});
+
+test('⑨路徑本身含反斜線（暫存區或掃描樹）：不啟動、不寫結果、箱子刪掉，訊息不帶路徑（#143 r2 R1）', async () => {
+  const bs = '\\';
+  // agy 若真的跑了，就照 JSON 的習慣把箱內路徑再跳脫一次（路徑裡的反斜線變成兩個）：比對式認不得、最後一關的還原也接不住的那一種
+  const jsonEscaped = (ctx) => ({ status: 0, stdout: `🔍 掃描結果\n- 看過 ${JSON.stringify(`${ctx.boxWorktree}/a.txt`).slice(1, -1)}\n`, stderr: '' });
+  const boxCases = { '暫存區：單一反斜線加 b': `literal${bs}b`, '暫存區：三個反斜線加一般字母': `x${bs.repeat(3)}a` };
+  for (const [label, boxesName] of Object.entries(boxCases)) {
+    const { result, seen } = await runBox({ boxesName, agy: jsonEscaped });
+    // 對照：暫存區的名字真的含反斜線，箱子真的建在那裡、之後被刪掉（查的是建出來的箱子，不是沒建就跳過）
+    assert.ok(seen.tmpRoot.includes(bs), label);
+    assert.equal(seen.removed.length, 1, `${label}：箱子要建出來再刪掉`);
+    assert.ok(seen.removed[0].dir.startsWith(`${seen.tmpRoot}/`), `${label}：箱子要建在含反斜線的暫存區裡`);
+    assert.equal(seen.removed[0].hadLogin, false, `${label}：登入複本還沒放進箱`);
+    assert.equal(result.code, 2, label);
+    assert.match(result.lines[0], /暫存區的路徑本身含反斜線/u, label);
+    assert.match(result.lines[0], /拒絕啟動/u, label);
+    assert.equal(seen.spawned, false, `${label}：不可啟動 agy`);
+    assert.equal(seen.out, null, `${label}：不可寫出結果`);
+    assert.deepEqual(seen.boxesLeft, [], `${label}：箱子要刪掉`);
+    assert.ok(result.lines.every((line) => !line.includes(seen.tmpRoot)), `${label}：訊息不可帶出路徑`);
+  }
+  const repoInfo = repo(null, { under: `tree${bs}b` });
+  assert.ok(repoInfo.dir.includes(bs), '對照：掃描樹的路徑真的含反斜線');
+  const { result, seen } = await runBox({ repoInfo, agy: jsonEscaped });
+  assert.equal(result.code, 2, result.lines.join('\n'));
+  assert.match(result.lines[0], /掃描樹的路徑本身含反斜線/u);
+  assert.match(result.lines[0], /拒絕啟動/u);
+  assert.equal(seen.spawned, false, '不可啟動 agy');
+  assert.equal(seen.out, null, '不可寫出結果');
+  assert.deepEqual(seen.removed, [], '還沒建箱就拒絕');
+  assert.ok(result.lines.every((line) => !line.includes(repoInfo.dir)), '訊息不可帶出路徑');
 });
