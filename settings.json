@@ -255,6 +255,13 @@
     "repos/{project}/issues/comments?per_page=100",
     "--jq",
     "[.[]|{id:(.id|tostring),author:.user.login,body:.body,createdAt:.created_at,change:(.issue_url|split(\"/\")|last)}]"
+   ],
+   "allCommentsPage": [
+    "gh",
+    "api",
+    "repos/{project}/issues/comments?per_page=100&page={page}",
+    "--jq",
+    "[.[]|{id:(.id|tostring),author:.user.login,body:.body,createdAt:.created_at,change:(.issue_url|split(\"/\")|last)}]"
    ]
   }
  },
