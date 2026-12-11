@@ -4346,6 +4346,20 @@ function decodeTextEscapes(text) {
   return cur;
 }
 
+/**
+ * 把一段固定文字做成「ASCII 標點前面可以多任意個反斜線」的全域比對式，給箱內路徑改寫用。
+ * 為什麼：模型照抄路徑時可能照 Markdown（\_ \- \.）或 JSON（\/）的習慣在標點前加反斜線，原字串比對認不得（理財 #766 r1 R1）。
+ * 標點的範圍跟 decodeTextEscapes 的 Markdown 那一類相同；\uXXXX 這種把整個字換掉的寫法不在這裡，由還原後再比的那一關擋。
+ */
+function backslashTolerantPattern(text) {
+  let source = '';
+  for (const ch of String(text)) {
+    const literal = /[.*+?^${}()|[\]\\]/u.test(ch) ? `\\${ch}` : ch;
+    source += /[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]/u.test(ch) ? `\\\\*${literal}` : literal;
+  }
+  return new RegExp(source, 'gu');
+}
+
 // 真值只排除「本次讀入的原提示」裡本來就有的（附加的差異不得擴張例外，同 Grok 箱）；
 // 憑證形狀則排除整份提示材料裡本來就有的（從材料照抄的不是新外洩，真值另由上一關比）。
 function agyOutputLeak(output, { needles = [], originalPrompt = '', promptMaterial = '' } = {}) {
@@ -4595,7 +4609,9 @@ async function runAgyExec(argv, deps = {}) {
 
     const originalPrompt = fs.readFileSync(promptPath, 'utf8');
     let promptText = originalPrompt;
-    for (const fromPath of [realDir(cwdPath), cwdPath]) {
+    // 宿主上的掃描樹路徑：提示裡換成隔離樹，公開前的最後一關也要用（理財 #766 r1 R1）
+    const hostTreePaths = [realDir(cwdPath), cwdPath];
+    for (const fromPath of hostTreePaths) {
       if (fromPath) promptText = promptText.split(fromPath).join(boxWorktree);
     }
     fs.writeFileSync(boxPromptFile, promptText);
@@ -4674,17 +4690,24 @@ async function runAgyExec(argv, deps = {}) {
     if (leak) return noResult('輸出疑似含專用登入的值或憑證形狀（DLP 攔截）', [`拒收階段：${leak}`]);
     // 掃描留言是公開的：箱內絕對路徑（含本機暫存區的名稱）改寫成樹內相對路徑。
     // 改寫前後都比：改寫前比，改寫藏不掉東西；改寫後再比，值被拆開插進箱內路徑、改寫時又拼回來也攔得到（#141 掃描第 2 條）。
+    // 照抄路徑時在標點前順手加的反斜線（Markdown 的 \_ \- \.、JSON 的 \/）也要改寫得到：原字串比對認不得，完整路徑會原樣公開（理財 #766 r1 R1）。
     let publicOutput = output;
-    const boxForms = boxDir.startsWith('/private/') ? [boxDir, boxDir.slice('/private'.length)] : [boxDir];
+    // macOS 的暫存區有 /private 開頭與不開頭兩種寫法，兩種都要換
+    const privateForms = (p) => (p.startsWith('/private/') ? [p, p.slice('/private'.length)] : [p]);
+    const boxForms = privateForms(boxDir);
     for (const form of boxForms) {
-      publicOutput = publicOutput
-        .split(`${form}/worktree/`).join('')
-        .split(`${form}/worktree`).join('.')
-        .split(`${form}/prompt.md`).join('（提示檔）')
-        .split(form).join('（箱子）');
+      for (const [suffix, to] of [['/worktree/', ''], ['/worktree', '.'], ['/prompt.md', '（提示檔）'], ['', '（箱子）']]) {
+        publicOutput = publicOutput.replace(backslashTolerantPattern(form + suffix), () => to);
+      }
     }
     const leakAfter = agyOutputLeak(publicOutput, { needles: runNeedles, originalPrompt, promptMaterial });
     if (leakAfter) return noResult('輸出疑似含專用登入的值或憑證形狀（DLP 攔截）', [`拒收階段：改寫後 ${leakAfter}`]);
+    // 公開前最後一關（理財 #766 r1 R1）：還原跳脫後仍看得到箱子或宿主掃描樹的絕對路徑，就不公開。
+    // 擋的是改寫不到的寫法（例如 JSON 的 Unicode 四碼跳脫把斜線整個字換掉），以及宿主上的掃描樹路徑（agy 看到的提示裡已換成隔離樹，照理不會出現）。
+    // 誠實劃界：還原只到 decodeTextEscapes 那一層，它不還原的寫法（網址編碼、HTML 字元參照、拆開插字）不在這一關；箱子與掃描樹以外的本機路徑（例如只寫到暫存區那一層）也不在。
+    const hostTreeForms = hostTreePaths.filter(Boolean).flatMap(privateForms);
+    const residual = decodeTextEscapes(publicOutput);
+    if ([...boxForms, ...hostTreeForms].some((form) => residual.includes(form))) return noResult('改寫之後、還原跳脫仍看得到箱子或掃描樹的本機絕對路徑');
     try {
       removeBox(boxDir, { recursive: true, force: true });
       boxDir = null;

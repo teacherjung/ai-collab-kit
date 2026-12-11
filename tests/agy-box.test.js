@@ -548,3 +548,45 @@ test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現�
   const removed = await runBox({ agy: (ctx) => { fs.rmSync(ctx.boxTokenPath); return { status: 0, stdout: '🔍 掃描結果\n', stderr: '' }; } });
   assert.equal(removed.result.code, 0, removed.result.lines.join('\n'));
 });
+
+// 理財 #766 r1 R1：掃描留言是公開的，箱內路徑照抄時在標點前多了反斜線也要改成相對路徑；改寫不到、或寫出宿主掃描樹路徑的，不寫出結果。
+// 原字串的改寫由上面題名關鍵字「正式啟動端：工作目錄」那題守；本題只守跳脫寫法與最後一關。
+test('⑨公開前的路徑改寫：標點前多了反斜線的箱內路徑也改成相對路徑；還原跳脫後仍看得到箱子或宿主掃描樹的路徑就不寫出結果', async () => {
+  const md = (p) => p.replace(/[-_.]/gu, (c) => `\\${c}`);
+  const json = (p) => p.split('/').join('\\/');
+  const twice = (p) => p.replace(/[-_./]/gu, (c) => `\\\\${c}`);
+  const rewritten = {
+    'Markdown 跳脫': (ctx) => `${md(ctx.boxWorktree)}/a.txt`,
+    'JSON 跳脫': (ctx) => `${json(ctx.boxWorktree)}\\/a.txt`,
+    '兩種疊在一起': (ctx) => `${json(md(ctx.boxWorktree))}\\/a.txt`,
+    '兩個反斜線': (ctx) => `${twice(ctx.boxWorktree)}/a.txt`,
+    '拿掉 /private 的寫法加 Markdown 跳脫': (ctx) => `${md(ctx.boxWorktree.replace(/^\/private\//u, '/'))}/a.txt`,
+  };
+  for (const [label, form] of Object.entries(rewritten)) {
+    const { result, seen } = await runBox({ agy: (ctx) => ({ status: 0, stdout: `🔍 掃描結果\n- 看過 ${form(ctx)}\n`, stderr: '' }) });
+    // 對照：夾具真的是跳脫過的寫法（原字串比對認不得），還原後才是箱內路徑
+    const written = form(seen.ctx);
+    assert.ok(!written.includes(seen.ctx.boxWorktree.replace(/^\/private\//u, '/')), `${label}：夾具要是原字串比對認不得的寫法`);
+    assert.ok(rl.decodeTextEscapes(written).endsWith(`${seen.ctx.boxWorktree.replace(/^\/private\//u, '/')}/a.txt`), `${label}：夾具還原後要是箱內路徑`);
+    assert.equal(result.code, 0, `${label}：${result.lines.join('\n')}`);
+    assert.equal(seen.out, '🔍 掃描結果\n- 看過 a.txt\n', label);
+  }
+  // 改寫不到的寫法與宿主掃描樹的路徑：最後一關擋下
+  const uniSlash = ['\\', 'u', '002f'].join('');
+  const refused = {
+    'Unicode 四碼跳脫把斜線整個字換掉': (ctx) => `${ctx.boxWorktree.split('/').join(uniSlash)}${uniSlash}a.txt`,
+    '宿主掃描樹的路徑（原字串）': (ctx, repoInfo) => `${repoInfo.dir}/a.txt`,
+    '宿主掃描樹的路徑（Markdown 跳脫）': (ctx, repoInfo) => `${md(repoInfo.dir)}/a.txt`,
+  };
+  for (const [label, form] of Object.entries(refused)) {
+    const repoInfo = repo();
+    const { result, seen } = await runBox({ repoInfo, agy: (ctx) => ({ status: 0, stdout: `🔍 掃描結果\n- 看過 ${form(ctx, repoInfo)}\n`, stderr: '' }) });
+    assert.equal(result.code, 2, label);
+    assert.match(result.lines[0], /還原跳脫仍看得到箱子或掃描樹的本機絕對路徑/u, label);
+    assert.match(result.lines[0], /未寫出結果/u, label);
+    assert.equal(seen.spawned, true, label);
+    assert.equal(seen.out, null, `${label}：不可寫出結果`);
+    assert.deepEqual(seen.boxesLeft, [], `${label}：箱子要刪掉`);
+    assert.ok(result.lines.every((line) => !line.includes(seen.ctx.boxDir) && !line.includes(repoInfo.dir)), `${label}：訊息不可帶出路徑`);
+  }
+});
