@@ -25,7 +25,7 @@ const { run: runDownstream } = require('./downstream-lag.js');
 const { run: runStale } = require('./stale-text.js');
 const { run: runRisk, gitIn } = require('./risk-tier.js');
 const { substitute, prepareVerdict, prepareScan, isScanOnlyReviewer, lstatChain, AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('./review-launch.js');
-const { rolesOf } = require('./gates/check-collab-fields.js');
+const { rolesOf, canonicalRole } = require('./gates/check-collab-fields.js');
 
 const UNSET = '未設定';
 const USAGE = '用法：node tools/preflight.js [<變更編號>] [--base <基準版本>] [--skip-downstream] [--skip-seats] [--probe [<座位識別值>]]';
@@ -319,8 +319,13 @@ function detectMissingScratchTreeModule(runRes, scratchRoots = [], { fsImpl = fs
 /** 收集設定裡登記的 reviewers 與 scanner 座位清單。 */
 function collectSeats(settings = {}) {
   const seats = new Map();
+  const { usable } = rolesOf(settings);
+  // 座位用正規化過的識別值當 key（canonicalRole，認不得的退回去頭尾空白）：識別值帶頭尾空白或大小寫不同時，掃描解析器認得是同一位，
+  // 原字串當 key 會把同一位拆成兩個座位，指定點火只點到其中一個（套件 #149 掃描第 2 條）
+  const seatKey = (v) => canonicalRole(v, usable) || v.trim();
   for (const r of Array.isArray(settings.reviewers) ? settings.reviewers : []) {
     if (!r || !filled(r.participant)) continue;
+    const key = seatKey(r.participant);
     const shown = {
       source: filled(r.source) ? r.source : '未填來源',
       model: filled(r.strongest) ? r.strongest : '未填模型',
@@ -331,8 +336,8 @@ function collectSeats(settings = {}) {
     // 兩種指令都沒填的列照舊列為「未填」。
     if (isScanOnlyReviewer(settings, r)) {
       const scanSpec = { mode: 'scan', command: r.scanCommand, ...shown };
-      seats.set(r.participant, {
-        participant: r.participant,
+      seats.set(key, {
+        participant: key,
         roles: ['掃描候選'],
         ...shown,
         commands: [r.scanCommand],
@@ -353,8 +358,8 @@ function collectSeats(settings = {}) {
       commands.push(r.scanCommand);
       probeSpecs.push({ ...revSpec, mode: 'scan', command: r.scanCommand });
     }
-    seats.set(r.participant, {
-      participant: r.participant,
+    seats.set(key, {
+      participant: key,
       roles,
       source: revSpec.source,
       model: revSpec.model,
@@ -376,7 +381,8 @@ function collectSeats(settings = {}) {
       model: filled(sc.strongest) ? sc.strongest : '未填模型',
       effort: filled(sc.maxEffort) ? sc.maxEffort : '未填推理',
     };
-    const existing = seats.get(sc.participant);
+    const key = seatKey(sc.participant);
+    const existing = seats.get(key);
     if (existing) {
       existing.roles.push('掃描者');
       // 預設掃描者那一列自己的 scanCommand 跟 scanner 這一份同指令、同模型、同推理、同來源字串時，點火不重跑同一份。
@@ -387,8 +393,8 @@ function collectSeats(settings = {}) {
         existing.probeSpecs.push(scanSpec);
       }
     } else {
-      seats.set(sc.participant, {
-        participant: sc.participant,
+      seats.set(key, {
+        participant: key,
         roles: ['掃描者'],
         source: scanSpec.source,
         model: scanSpec.model,

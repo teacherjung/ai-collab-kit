@@ -297,7 +297,7 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
   }
 });
 
-test('③-2 collectSeats：各列自己的 scanCommand 也收進體檢與點火（理財 FIN-063），跟預設掃描者那一份相同時只點火一次', () => {
+test('③-2 collectSeats：各列自己的 scanCommand 也收進體檢與點火（理財 FIN-063），跟預設掃描者那一份相同時只點火一次；識別值帶頭尾空白或大小寫不同照樣是同一個座位', () => {
   const grokScan = 'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}';
   const grok = { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort}', scanCommand: grokScan };
   const claude = { participant: 'Claude', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'cd {reviewTree} && claude -p x --model {model} --effort {effort}' };
@@ -320,6 +320,21 @@ test('③-2 collectSeats：各列自己的 scanCommand 也收進體檢與點火�
   assert.deepEqual(scanSpecsOf({ ...grokScanner, maxEffort: 'high' }), [['xhigh', 'Grok CLI'], ['high', 'Grok CLI']]);
   assert.deepEqual(scanSpecsOf({ ...grokScanner, source: 'Grok CLI｜typo' }), [['xhigh', 'Grok CLI'], ['xhigh', 'Grok CLI｜typo']]);
   assert.deepEqual(scanSpecsOf(grokScanner), [['xhigh', 'Grok CLI']], '指令、模型、推理、來源字串都相同：只點火一次');
+  // 識別值帶頭尾空白或大小寫不同：掃描解析器認得是同一位，座位也只有一個、key 是登記的識別值（套件 #149 掃描第 2 條）
+  const participants = [{ id: 'Grok' }, { id: 'Claude' }];
+  for (const [label, reviewers, scanner, withParticipants] of [
+    ['預設掃描者帶頭尾空白', [grok, claude], { ...grokScanner, participant: ' Grok ' }, true],
+    ['預設掃描者大小寫不同', [grok, claude], { ...grokScanner, participant: 'grok' }, true],
+    ['那一列帶頭尾空白', [{ ...grok, participant: ' Grok ' }, claude], grokScanner, true],
+    // 設定裡沒有參與者名單（認不得任何識別值）：退回去頭尾空白之後比
+    ['沒有參與者名單、預設掃描者帶頭尾空白', [grok, claude], { ...grokScanner, participant: ' Grok ' }, false],
+  ]) {
+    const seats = collectSeats(withParticipants ? { participants, reviewers, scanner } : { reviewers, scanner });
+    assert.deepEqual([...seats.keys()], ['Grok', 'Claude'], label);
+    assert.equal(seats.get('Grok').participant, 'Grok', label);
+    assert.deepEqual(seats.get('Grok').roles, ['複審候選', '掃描候選', '掃描者'], label);
+    assert.deepEqual(seats.get('Grok').probeSpecs.map((p) => p.mode), ['review', 'scan'], `${label}：兩份掃描指令相同，只點火一次`);
+  }
 });
 
 test('④ 真的跑一遍指令（空白設定的複本）：設定未填，退 2', () => {
@@ -2551,7 +2566,7 @@ test('只做掃描的座位不靠「現在是不是預設掃描者」認：它�
   }
 });
 
-test('只做掃描的座位：預設掃描者那一份只差來源字串時兩份都點火，預設那一份的來源字串壞掉照樣報紅、不被列內那一份蓋過（套件 #149 r1 R2）', async () => {
+test('只做掃描的座位：預設掃描者那一份只差來源字串時兩份都點火，預設那一份的來源字串壞掉照樣報紅、不被列內那一份蓋過（套件 #149 r1 R2）；預設掃描者的識別值帶頭尾空白也一樣', async () => {
   const { AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-scan-source-')));
   try {
@@ -2595,6 +2610,12 @@ test('只做掃描的座位：預設掃描者那一份只差來源字串時兩�
     const broken = await probe(settingsWith('Delta CLI｜typo'));
     assert.equal(broken.ran.length, 2, '只差來源字串也要兩份都點火');
     assert.equal(broken.res.probes[0].ok, false, broken.res.lines.join('\n'));
+    // 預設掃描者的識別值帶頭尾空白：照樣是 Delta 那一個座位，指定點火 Delta 也點到預設那一份（套件 #149 掃描第 2 條）
+    const paddedSettings = settingsWith('Delta CLI｜typo');
+    paddedSettings.scanner.participant = ' Delta ';
+    const padded = await probe(paddedSettings);
+    assert.equal(padded.ran.length, 2, '帶空白的預設掃描者也要點到預設那一份');
+    assert.equal(padded.res.probes[0].ok, false, padded.res.lines.join('\n'));
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
