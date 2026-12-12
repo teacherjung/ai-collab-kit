@@ -6,7 +6,8 @@
 //   ②真的倉庫裡跑一遍：兩棵樹都在受審版本、提示與紀錄寫好、啟動指令的模型、推理、路徑都換上了；問平台基底那一顆時，分支名照平台回的
 //     這支 PR 的基底分支傳（假平台的基底刻意不叫 main、問別的名字就問不到；#96 r5 R6）；
 //   ③第 2 輪起：輪次＝這一位最大的輪次＋1、上一輪結論與上一輪之後的差異指到那一則、別位的結論不算；同一位＝角色＋來源字串；
-//     相關裁示列問在本支、配到的 ⚖️；
+//     相關裁示列問在本支、配到的 ⚖️；專案登記了 allCommentsPage 就一頁一頁問（問在第 1 頁、裁在第 2 頁照樣列）、不問 allComments，
+//     某一頁試滿還抓不到＝退 2、說是第幾頁、一棵樹都沒開；
 //   ④本輪範圍照分級表那一列與輪次（上一輪是算數的通過＝照「通過後回頭改」那一格；算不算照結論閘：缺固定小標的不算、
 //     同一輪相反結論或對不同版本各給結論＝衝突不算、最近貼的那一輪不算數就不縮）；讀不懂＝不產生；印的提醒說改級時範圍要一起改；
 //   ⑤設定沒填或不對、PR說明指定的複審者不是這一位、平台問不到、本機沒有受審版本、路徑有空白、這一輪的資料夾已經在＝退 2，
@@ -601,6 +602,52 @@ test('③第 2 輪起：輪次、上一輪結論、上一輪之後的差異；�
   } finally {
     spawnSync('git', ['worktree', 'prune'], { cwd: r.dir, env: gitEnv() });
     fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(r.dir, { recursive: true, force: true });
+  }
+});
+
+test('③登記了 allCommentsPage：相關裁示一頁一頁問、不問 allComments，跨頁的問與裁照樣列；某一頁試滿還抓不到＝退 2、說是第幾頁，一棵樹都沒開', () => {
+  const s = settingsFor({ platform: { name: 'Fake', project: 'acme/kit', operations: { allCommentsPage: ['假的指令', '{page}'] } } });
+  const q = { id: 'q1', author: 'ai-acct', createdAt: at(), change: '7', body: '## ❓ 待裁（2026-10-07）：要不要做\n選項：a／b' };
+  const k = { id: 'k1', author: 'boss-acct', createdAt: at(), change: '9', body: '## ⚖️ Boss 裁示（2026-10-07）：做\n原話（對話中，Alpha 轉述）：**「a」**\n原 ❓：https://x#q1' };
+  const r = repo();
+  const dir = tmp('review-launch-out-');
+  try {
+    const pages = [[q], [k], []];
+    const pagesAsked = [];
+    const platform = fakePlatform(answersFor(r, {
+      allComments: new PlatformError('登記了 allCommentsPage 就不該問 allComments'),
+      allCommentsPage: (args) => { pagesAsked.push(args.page); return pages[Number(args.page) - 1] || []; },
+    }));
+    const out = launch('7', 'Beta', { settings: s, platform, cwd: r.dir, dir, template: TEMPLATE, sleep: () => {} });
+    assert.equal(out.code, 0, out.lines.join('\n'));
+    assert.deepEqual(pagesAsked, ['1', '2', '3'], '問到第一個空頁為止');
+    assert.ok(!platform.asked.includes('allComments'), '不問 allComments');
+    assert.ok(out.prompt.includes('相關裁示：https://x.invalid/acme/kit/pull/9#c-k1'), '問在第 1 頁、答在第 2 頁的裁示照樣列');
+  } finally {
+    spawnSync('git', ['worktree', 'prune'], { cwd: r.dir, env: gitEnv() });
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(r.dir, { recursive: true, force: true });
+  }
+
+  const r2 = repo();
+  const dir2 = tmp('review-launch-out-');
+  try {
+    const slept = [];
+    const failing = fakePlatform(answersFor(r2, {
+      allCommentsPage: (args) => {
+        if (args.page === '2') return new PlatformError('動作「allCommentsPage」的指令退了 1：連線中斷', { transient: true });
+        return args.page === '1' ? [q] : [];
+      },
+    }));
+    const res = main(['7', '--reviewer', 'Beta'], { settings: s, platform: failing, cwd: r2.dir, dir: dir2, template: TEMPLATE, sleep: (ms) => slept.push(ms) });
+    assert.equal(res.code, 2, res.lines.join('\n'));
+    const text = res.lines.join('\n');
+    assert.match(text, /第 2 頁試了 \d+ 次都抓不到（前 1 頁已抓到 1 則）/u, '要說是第幾頁');
+    assert.match(text, /沒有產生/u);
+    assert.ok(slept.length > 0, '第 2 頁有重問，而且用的是傳進來的 sleep（考題不真的等）');
+    assert.deepEqual(fs.readdirSync(dir2), [], '一個資料夾都不可以留');
+    assert.ok(!/review-acme-kit/u.test(sh(r2.dir, 'worktree', 'list')), '不可以開樹');
+  } finally {
+    fs.rmSync(dir2, { recursive: true, force: true }); fs.rmSync(r2.dir, { recursive: true, force: true });
   }
 });
 

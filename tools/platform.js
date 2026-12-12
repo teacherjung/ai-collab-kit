@@ -8,7 +8,8 @@
 // 搬家驗屋抓到只掃開著的PR，真語料 12 題裡 4 題會從清單消失。）
 // （2026-10-08 加第十一、十二個 repoTree、repoFile：下游落後要在套件這邊讀使用專案的倉庫。）
 // （2026-12-07 加第十三個 allCommentsPage，**選填**：allComments 一條指令抓完整個專案的留言，翻頁途中任何一次連線失敗，
-//  整條指令就退非零、整支待裁清單退 2——使用專案 12/03 網路丟包時連兩次這樣。登記了它，就改成一頁一頁問、失敗只重試那一頁。）
+//  整條指令就退非零、整支待裁清單退 2——使用專案 12/03 網路丟包時連兩次這樣。登記了它，就改成一頁一頁問、失敗只重試那一頁。
+//  待裁閘與送審產生器也讀整個專案的留言，同樣經 askAllComments 問（理財 FIN-075）：只換待裁清單的話，那兩處照樣一次抓完、斷線照樣整條失敗。）
 //
 // ## 分工：套件定問題，專案定怎麼問
 //
@@ -74,12 +75,12 @@ const OPERATIONS = {
     // change：這則留言掛在哪一支PR底下。待裁清單靠它把「問」與「裁」配起來，不管那一支還開不開著。
     shape: { id: LINE, author: LINE, body: TEXT, createdAt: LINE, change: LINE },
   },
-  // 選填（optional）：沒登記不算缺，missingOperations 不列它；用它的工具要自己退回 allComments。
+  // 選填（optional）：沒登記不算缺，missingOperations 不列它；沒登記時要退回 allComments——讀整個專案留言的工具經 askAllComments 問，退回在那裡做。
   allCommentsPage: {
     kind: 'list',
     params: ['page'],
     optional: true,
-    what: '選填：讀整個專案一般留言的第 {page} 頁（從 1 起算，順序同 allComments；過了最後一頁要印空陣列）。登記了，待裁清單改成一頁一頁問、失敗只重試那一頁',
+    what: '選填：讀整個專案一般留言的第 {page} 頁（從 1 起算，順序同 allComments；過了最後一頁要印空陣列）。登記了，待裁清單、待裁閘與送審產生器改成一頁一頁問、失敗只重試那一頁',
     shape: { id: LINE, author: LINE, body: TEXT, createdAt: LINE, change: LINE },
   },
   changedFiles: {
@@ -345,6 +346,19 @@ function askEveryPage(opName, { settings = readSettings(), ask: askFn = ask, sle
   throw new PlatformError(`翻到第 ${maxPages} 頁還沒遇到空頁：停下來不放行（那條指令可能沒有照頁數翻頁）`);
 }
 
+/**
+ * 讀整個專案的一般留言：登記了選填的 allCommentsPage 就一頁一頁問（askEveryPage：失敗只重問那一頁，試滿還失敗丟錯、說是第幾頁），
+ * 沒登記就照舊一次問 allComments。待裁清單、待裁閘、送審產生器都從這裡問（理財 FIN-075）：各寫各的判斷的話，
+ * 換做法時會像 FIN-056 那樣只換到一處，另外兩處照樣一次抓完。
+ * @param {{settings?: object, platform?: {ask: Function}, sleep?: (ms: number) => void}} [opts]
+ *   platform：問平台的物件（考題換成假的；照 platform.ask(...) 呼叫，方法裡用 this 也照常）；sleep：重問前的等待（考題換成不真的等的）
+ */
+function askAllComments({ settings = readSettings(), platform = { ask }, sleep } = {}) {
+  const askFn = (op, args, opts) => platform.ask(op, args, opts);
+  if (isRegistered('allCommentsPage', settings)) return askEveryPage('allCommentsPage', { settings, ask: askFn, sleep });
+  return askFn('allComments', {}, { settings });
+}
+
 if (require.main === module) {
   const missing = missingOperations();
   const total = Object.keys(OPERATIONS).length;
@@ -359,4 +373,4 @@ if (require.main === module) {
   process.exit(missing.length ? 2 : 0);
 }
 
-module.exports = { ask, askEveryPage, isRegistered, missingOperations, runCommand, checkShape, parseList, sleepSync, OPERATIONS, PlatformError, LINE_BREAK, UNSET, RETRY_WAITS_MS, MAX_PAGES };
+module.exports = { ask, askEveryPage, askAllComments, isRegistered, missingOperations, runCommand, checkShape, parseList, sleepSync, OPERATIONS, PlatformError, LINE_BREAK, UNSET, RETRY_WAITS_MS, MAX_PAGES };
