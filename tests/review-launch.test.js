@@ -25,7 +25,10 @@
 //     快速通道、表定不掃、未設定掃描者、指定複審者未對當版貼通過皆印原因或未執行收口句並退 2；支援 --scanner <識別值> 切換為 reviewers 裡其他第三位 AI（自動從複審指令轉換唯讀掃描指令）；通過後開唯讀掃描樹、印啟動指令與紀錄骨架（前版已收樹的舊 scan 資料夾在新提交重掃時自動替換）；
 //     --scan-post 核掃描樹乾淨與 HEAD 未變（不符退 1），擋含 🤖 的掃描留言、核 🔍 標頭、剝除文末未貼、自動補「> 掃描時序：…」並代貼（與 check-review-verdicts.js 相容）；--scan-close 驗乾淨後收樹（支援 --purge 一併清除掃描容器資料夾）；
 //   ⑬--grok-exec 隔離與受控認證轉送（Grok 複審／掃描啟動器）：參數解析與未知旗標拒收、Seatbelt 靜態檢查與預檢失敗／無結果拒啟（正式啟動端不啟動模型且不寫結果）、OIDC 自動續期與連結檔拒收、轉送器規則核對與攔截未授權請求後拒寫結果、review 模式（含突變副本）端到端執行、DLP 與原始輸出完整保留（含前言之範例輸出由 --post／--scan-post 拒貼）；
-//   ⑭一鍵執行（--run 與 --run --purge）：複審與掃描一鍵串聯開樹→執行啟動指令→外殼驗樹代貼→收樹（含 --purge），任一步失敗即停並保留現場供查。
+//   ⑭一鍵執行（--run 與 --run --purge）：複審與掃描一鍵串聯開樹→執行啟動指令→外殼驗樹代貼→收樹（含 --purge），任一步失敗即停並保留現場供查；
+//   ⑮「相依」一格（理財 FIN-067）：比受審版本（掃描時是要掃的版本）與複製來源那棵樹的 package-lock.json，寫出相同、不同（只差排版也算）、
+//     哪一邊沒有、不是一般檔案（發射端的鎖檔是連結就不跟過去讀）、沒有可複製的相依、找來源出錯（不丟）；從別棵樹發射時比的是主工作樹那一份；
+//     送審與掃描提示都填進那一格（②、⑫ 各核沒有相依時那一句）。
 // ⚠️ 守不到的：印出來之後有沒有照用、複審者實際用的模型與推理；樣板本身寫得對不對（只驗記號）；平台給的事實是不是真的；
 //    假平台的基底分支名只有一個：工具若把那個名字寫死、不讀平台回的基底欄位，分不出來（#101 掃描 1-2）。
 'use strict';
@@ -36,7 +39,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { gitEnv } = require('../tools/git-env.js');
-const { main, launch, isScanOnlyReviewer, close, post, prepareVerdict, scanPost, scanClose, prepareScan, unwrapScanOutput, resolveScannerSpec, deriveScanCommand, stripGrokPreamble, splitCommandArgs, defaultRunPost, defaultRunExec, substitute, fill, promptPart, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, materializeIsolatedGitRepo, runGrokExec, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, FILL, SCAN_FILL, SCAN_TEMPLATE, SAFE, LaunchError } = require('../tools/review-launch.js');
+const { main, launch, isScanOnlyReviewer, close, post, prepareVerdict, scanPost, scanClose, prepareScan, unwrapScanOutput, resolveScannerSpec, deriveScanCommand, stripGrokPreamble, splitCommandArgs, defaultRunPost, defaultRunExec, substitute, fill, promptPart, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, materializeIsolatedGitRepo, runGrokExec, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, FILL, SCAN_FILL, SCAN_TEMPLATE, SAFE, LaunchError, describeDeps } = require('../tools/review-launch.js');
 const { evaluate: evaluateVerdicts, VERDICTS } = require('../tools/gates/check-review-verdicts.js');
 const { read: readSettings } = require('../tools/build-settings.js');
 const { PlatformError } = require('../tools/platform.js');
@@ -568,6 +571,7 @@ test('②真的倉庫裡跑一遍：兩棵樹都在受審版本、提示與紀�
       'PR：https://x.invalid/acme/kit/pull/7', '（post 7 --file <你寫好的結論檔>）', `🤖 Beta｜來源：beta CLI｜審 \`${r.head.slice(0, 7)}\`｜r1｜結論：<三選一>`]) {
       assert.ok(prompt.includes(s), `提示裡要有「${s}」`);
     }
+    assert.ok(prompt.includes('- 相依：沒有複製：發射端找不到 node_modules，樹裡沒有相依\n'), '相依那一格：這個倉庫沒有 node_modules');
     assert.equal(out.command, `beta run --model m-strong --effort max -C ${tree} --add ${mutation} < ${path.join(folder, 'prompt.md')} > ${path.join(folder, 'output.log')}`);
     assert.ok(out.lines.includes(out.command), '整行指令要印出來');
     assert.ok(out.lines.some((l) => l.includes(`--close 7 --dir ${fs.realpathSync(dir)}`)), '用了 --dir 開樹，印的收樹指令也要帶同一個 --dir');
@@ -1729,6 +1733,7 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
     assert.match(ok.prompt, /考題未執行/u, capabilityHint);
     assert.match(ok.prompt, /僅在明確允許終端的環境執行/u, capabilityHint);
     assert.doesNotMatch(ok.prompt, /整支變更怎麼看：在掃描樹裡跑/u, capabilityHint);
+    assert.ok(ok.prompt.includes('- 掃描樹裡的相依：沒有複製：發射端找不到 node_modules，樹裡沒有相依\n'), '掃描提示的相依那一格');
     const folder = path.dirname(ok.record.promptFile);
     assert.ok(fs.existsSync(path.join(ok.record.tree, 'a.txt')), '唯讀掃描樹已開出');
     assert.ok(fs.existsSync(ok.record.promptFile) && fs.existsSync(path.join(folder, 'scan.json')), '提示檔與 scan.json 已寫出');
@@ -6557,4 +6562,110 @@ test('預設掃描者那一列自己填的 scanCommand 要跟 scanner.command �
   // 只做掃描那一列的 scanCommand：--scanner 指名它時用的就是這一份，記號照驗
   assert.match(problemsOf({ scanCommand: 'beta scan --model {model} --effort {effort}' }, alphaScanner), /「Beta」轉換後的掃描啟動指令樣板沒帶 \{scanTree\}/u);
   assert.match(problemsOf({ scanCommand: `${SCAN} --add {mutationCopy}` }, alphaScanner), /「Beta」轉換後的掃描啟動指令樣板有認不得的記號：mutationCopy/u);
+});
+
+/**
+ * 帶 package-lock.json 的暫存倉庫（⑮）：照 locks 的順序一顆一顆提交，每一顆的鎖檔是
+ * 字串＝一般檔案、{ link: 目標 }＝連結、null＝沒有；工作樹停在最後一顆，node_modules 不進版控、放一個假套件。
+ */
+function lockRepo(locks) {
+  const dir = tmp('review-launch-deps-');
+  sh(dir, 'init', '-q', '-b', 'main');
+  sh(dir, 'config', 'maintenance.auto', 'false');
+  sh(dir, 'config', 'gc.auto', '0');
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
+  const lock = path.join(dir, 'package-lock.json');
+  const shas = locks.map((l, i) => {
+    fs.rmSync(lock, { force: true });
+    if (typeof l === 'string') fs.writeFileSync(lock, l);
+    else if (l) fs.symlinkSync(l.link, lock);
+    fs.writeFileSync(path.join(dir, 'a.txt'), `c${i}\n`);
+    sh(dir, 'add', '-A'); sh(dir, 'commit', '-q', '-m', `c${i}`);
+    return sh(dir, 'rev-parse', 'HEAD');
+  });
+  fs.mkdirSync(path.join(dir, 'node_modules', 'fake-dep'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'node_modules', 'fake-dep', 'index.js'), 'module.exports = 1;\n');
+  return { dir, shas, lock };
+}
+
+test('⑮「相依」一格（理財 FIN-067）：比受審版本與複製來源那棵樹的 package-lock.json；相同、不同、哪一邊沒有、不是一般檔案、沒有相依、找來源出錯都寫得出來，送審與掃描提示都填進去', () => {
+  const V1 = '{\n  "lockfileVersion": 3,\n  "packages": { "node_modules/x": { "version": "1.0.0" } }\n}\n';
+  const V2 = V1.replace('1.0.0', '2.0.0');
+  const SAME = '複製自發射端這棵樹的 node_modules；受審版本的 package-lock.json 跟發射端這棵樹的逐位元組相同';
+  const DIFF = '⚠️ 複製自發射端這棵樹的 node_modules，受審版本的 package-lock.json 跟發射端這棵樹的不同：樹裡的相依是發射端這棵樹裝的那一份，不是受審版本鎖檔指定的版本';
+  const cannot = (who, why) => `複製自發射端這棵樹的 node_modules；${who}${why}，比不了是不是同一份相依`;
+
+  // 提交順序：沒有鎖檔、鎖檔是連結、V1、V2；工作樹（發射端）停在 V2
+  const r = lockRepo([null, { link: 'elsewhere.json' }, V1, V2]);
+  const [noLock, linkLock, v1, v2] = r.shas;
+  const wt = path.join(tmp('review-launch-deps-wt-'), 'wt');
+  try {
+    assert.equal(describeDeps(r.dir, v2, '受審版本'), SAME);
+    assert.equal(describeDeps(r.dir, v1, '受審版本'), DIFF, '受審版本的鎖檔跟發射端裝的那一份不同');
+    assert.equal(describeDeps(r.dir, v1, '要掃的版本'), DIFF.replaceAll('受審版本', '要掃的版本'), '掃描時稱要掃的版本');
+    assert.equal(describeDeps(r.dir, noLock, '受審版本'), cannot('受審版本', '沒有 package-lock.json'));
+    assert.equal(describeDeps(r.dir, linkLock, '受審版本'), cannot('受審版本', '的 package-lock.json 不是一般檔案'));
+
+    // 從另一棵樹發射：那棵樹沒有 node_modules，複製的是主工作樹那一份，比的也是主工作樹的鎖檔（不是發射那棵樹自己的 V1）
+    sh(r.dir, 'worktree', 'add', '-q', '--detach', wt, v1);
+    assert.equal(describeDeps(wt, v2, '受審版本'), SAME.replaceAll('發射端這棵樹', '主工作樹'));
+    assert.equal(describeDeps(wt, v1, '受審版本'), DIFF.replaceAll('發射端這棵樹', '主工作樹'));
+
+    // 只差排版也算不同（只比位元組）
+    fs.writeFileSync(r.lock, V2.replaceAll('\n', '\r\n'));
+    assert.equal(describeDeps(r.dir, v2, '受審版本'), DIFF);
+    // 發射端的鎖檔是連結：指到內容相同的檔也不跟過去讀
+    fs.writeFileSync(path.join(r.dir, 'elsewhere.json'), V2);
+    fs.rmSync(r.lock);
+    fs.symlinkSync(path.join(r.dir, 'elsewhere.json'), r.lock);
+    assert.equal(describeDeps(r.dir, v2, '受審版本'), cannot('發射端這棵樹', '的 package-lock.json 不是一般檔案'));
+    // 發射端沒有鎖檔
+    fs.rmSync(r.lock);
+    assert.equal(describeDeps(r.dir, v2, '受審版本'), cannot('發射端這棵樹', '沒有 package-lock.json'));
+    // 找來源出錯（node_modules 連到工作樹外）：不在這裡丟，留給開樹後的 linkNodeModules 照原樣丟
+    const outside = tmp('review-launch-deps-outside-');
+    fs.renameSync(path.join(r.dir, 'node_modules'), path.join(outside, 'node_modules'));
+    fs.symlinkSync(path.join(outside, 'node_modules'), path.join(r.dir, 'node_modules'));
+    assert.match(describeDeps(r.dir, v2, '受審版本'), /^比不了：找可複製的 node_modules 時出錯（來源相依套件目錄連結指向工作樹外/u);
+    // 送審照樣在開樹後的 linkNodeModules 丟同一句、退 2，開到一半的樹收乾淨
+    const dirBad = tmp('review-launch-out-');
+    const bad = main(['7', '--reviewer', 'Beta'], { settings: settingsFor(), platform: fakePlatform(answersFor({ head: v2, base: v1 })), cwd: r.dir, dir: dirBad, template: TEMPLATE });
+    assert.equal(bad.code, 2, bad.lines.join('\n'));
+    assert.match(bad.lines.join('\n'), /來源相依套件目錄連結指向工作樹外/u);
+    assert.deepEqual(fs.readdirSync(dirBad), [], '一個資料夾都不可以留');
+    assert.ok(!sh(r.dir, 'worktree', 'list').includes(fs.realpathSync(dirBad)), '開到一半的樹要收掉');
+  } finally {
+    spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: r.dir, env: gitEnv() });
+  }
+  const bare = repo();
+  assert.equal(describeDeps(bare.dir, bare.head, '受審版本'), '沒有複製：發射端找不到 node_modules，樹裡沒有相依');
+
+  // 送審與掃描提示：受審版本改了鎖檔（V2），發射端停在基底（V1）
+  const r2 = lockRepo([V1, V2]);
+  const [base2, head2] = r2.shas;
+  sh(r2.dir, 'checkout', '-q', '--detach', base2);
+  const dir = tmp('review-launch-out-');
+  try {
+    const out = launch('7', 'Beta', { settings: settingsFor(), platform: fakePlatform(answersFor({ head: head2, base: base2 })), cwd: r2.dir, dir, template: TEMPLATE });
+    assert.equal(out.code, 0, out.lines.join('\n'));
+    assert.ok(out.prompt.includes(`- 相依：${DIFF}\n`), out.prompt);
+    assert.ok(fs.existsSync(path.join(out.record.tree, 'node_modules', 'fake-dep', 'index.js')), '相依照舊複製進審查樹');
+  } finally {
+    spawnSync('git', ['worktree', 'prune'], { cwd: r2.dir, env: gitEnv() });
+  }
+  const scannerCfg = {
+    participant: 'Gamma', launch: '由掃描發射者執行 tools/review-launch.js --scan', assignedBy: '專案設定', tieBreaker: '由實作者發起',
+    fallback: '未執行：<原因>', strongest: 'grok-strong', maxEffort: 'xhigh', source: 'Grok CLI',
+    command: 'grok --cwd {scanTree} --model {model} --reasoning-effort {effort} --permission-mode plan --sandbox read-only --prompt-file {promptFile} > {outFile}',
+  };
+  const s = settingsFor({ participants: [...settingsFor().participants, { role: 'AI 丙', id: 'Gamma', account: 'ai-acct' }], owner: 'Boss', scanner: scannerCfg });
+  const pass = verdict('Beta', 1, head2, '通過', { id: 'pass15', createdAt: '2026-10-19T12:00:00Z' });
+  const dir2 = tmp('scan-launch-out-');
+  try {
+    const ok = main(['--scan', '7', '--dir', dir2], { settings: s, platform: fakePlatform(answersFor({ head: head2, base: base2 }, { comments: [pass] })), cwd: r2.dir });
+    assert.equal(ok.code, 0, ok.lines.join('\n'));
+    assert.ok(ok.prompt.includes(`- 掃描樹裡的相依：${DIFF.replaceAll('受審版本', '要掃的版本')}\n`), ok.prompt);
+  } finally {
+    spawnSync('git', ['worktree', 'prune'], { cwd: r2.dir, env: gitEnv() });
+  }
 });
