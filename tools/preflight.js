@@ -321,16 +321,28 @@ function collectSeats(settings = {}) {
   const seats = new Map();
   for (const r of Array.isArray(settings.reviewers) ? settings.reviewers : []) {
     if (!r || !filled(r.participant)) continue;
-    // 只做掃描的那一列（判準在 review-launch.js 的 isScanOnlyReviewer）：座位只收掃描那一份，
-    // 點火不必先過一個不存在的複審。不是掃描者的列沒填指令照舊列為「未填」。
-    if (isScanOnlyReviewer(settings, r)) continue;
-    const revSpec = {
-      mode: 'review',
-      command: r.command,
+    const shown = {
       source: filled(r.source) ? r.source : '未填來源',
       model: filled(r.strongest) ? r.strongest : '未填模型',
       effort: filled(r.maxEffort) ? r.maxEffort : '未填推理',
     };
+    // 只做掃描的那一列（判準在 review-launch.js 的 isScanOnlyReviewer，只看那一列自己）：座位只收它自己的掃描指令，
+    // 點火不必先過一個不存在的複審。不跳過它：跳過的話，換掃描者或停掃之後這個座位會從體檢整個消失（理財 FIN-076）。
+    // 兩種指令都沒填的列照舊列為「未填」。
+    if (isScanOnlyReviewer(settings, r)) {
+      const scanSpec = { mode: 'scan', command: r.scanCommand, ...shown };
+      seats.set(r.participant, {
+        participant: r.participant,
+        roles: ['掃描候選'],
+        ...shown,
+        commands: [r.scanCommand],
+        probeCommand: r.scanCommand,
+        probeMode: 'scan',
+        probeSpecs: [scanSpec],
+      });
+      continue;
+    }
+    const revSpec = { mode: 'review', command: r.command, ...shown };
     const roles = ['複審候選'];
     const commands = [r.command];
     const probeSpecs = [revSpec];
@@ -354,7 +366,9 @@ function collectSeats(settings = {}) {
     });
   }
   const sc = settings.scanner || {};
-  if (sc && sc.tool !== '無' && filled(sc.participant)) {
+  // 停掃有兩種寫法（scanner.tool 或 scanner.participant 填「無」），兩種都不收預設掃描者的座位：
+  // 只看 tool 的話，participant 填「無」時會多列一個叫「無」、啟動指令未填的座位
+  if (sc && sc.tool !== '無' && filled(sc.participant) && sc.participant.trim() !== '無') {
     const scanSpec = {
       mode: 'scan',
       command: sc.command,

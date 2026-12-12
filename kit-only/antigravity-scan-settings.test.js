@@ -2,8 +2,10 @@
 // 同日選 a：先替 agy 做隔離箱，#141 ⚖️ 7554390476）。
 //
 // 為什麼住 kit-only/：釘的是套件倉庫自己的掃描者設定，搬進別的專案就釘到錯的值（同 kit-only/settings-pin.test.js 檔頭）。
-// 為什麼要釘：預設掃描指令要是改回直接起 agy、不經 --agy-exec，產生器與其他設定考題都照樣綠，隔離箱卻整個不見；
+// 為什麼要釘：Antigravity 的掃描指令要是改回直接起 agy、不經 --agy-exec，產生器與其他設定考題都照樣綠，隔離箱卻整個不見；
 // --agy-version 改了卻沒記實測，箱子的放行範圍就對著沒量過的版本。隔離箱本身的行為由 tests/agy-box.test.js 守。
+// 掃描指令在設定裡有兩份（那一列的 scanCommand、scanner.command）：釘隔離箱的幾題讀那一列的，預設那一份靠「逐字相同」那一句接上，
+// 換掃描者之後這幾題照樣守著留下來的那一份（理財 FIN-076）。
 // 本檔不守的：agy 權限引擎在執行期是否照單次設定擋、網路搜尋——那些是實測與已登記的限制，
 // 記在 settings.json 的 reviewers「Antigravity」列 verified／promptOnly，不是考題。
 'use strict';
@@ -22,10 +24,10 @@ const SKIP = { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套�
 const row = (settings.reviewers || []).find((r) => r && r.participant === 'Antigravity');
 const scanCommand = settings.scanner && settings.scanner.command;
 
-/** 用正式的 substitute 與 splitCommandArgs 填好、拆好掃描指令（跟 --scan --run 走的同一條路）。 */
+/** 用正式的 substitute 與 splitCommandArgs 填好、拆好 Antigravity 那一列的掃描指令（跟 --scan --run 走的同一條路）。 */
 function filledArgv() {
   const tokens = { model: 'gemini-4-neon-xhigh', effort: 'xhigh', scanTree: '/tmp/scan-tree', promptFile: '/tmp/scan/prompt.md', outFile: '/tmp/scan/output.log', change: '1', project: 'owner/repo' };
-  return reviewLaunch.splitCommandArgs(reviewLaunch.substitute(scanCommand, tokens, '考題用的掃描指令').text, '考題用的掃描指令');
+  return reviewLaunch.splitCommandArgs(reviewLaunch.substitute(row.scanCommand, tokens, '考題用的掃描指令').text, '考題用的掃描指令');
 }
 
 test('Antigravity 是預設掃描者：登記、來源字串、產生器解析；Grok 仍可指名', SKIP, () => {
@@ -46,8 +48,8 @@ test('Antigravity 是預設掃描者：登記、來源字串、產生器解析�
     assert.equal(spec.maxEffort, 'xhigh');
     assert.equal(spec.command, scanCommand);
   }
-  // 掃描指令只住 scanner.command 一份：reviewers 那一列再放一份 scanCommand，兩份會各改各的
-  assert.equal(row.scanCommand, undefined, 'Antigravity 列不放 scanCommand');
+  // 掃描指令在那一列的 scanCommand 與 scanner.command 各一份：這裡直接比對、不經設定檢查（設定檢查那條規則哪天沒接上，這一句照樣紅）
+  assert.equal(row.scanCommand, scanCommand, 'Antigravity 列的 scanCommand 要跟 scanner.command 逐字相同（改 --agy-version 時兩處一起改）');
   const grok = reviewLaunch.resolveScannerSpec(settings, 'Grok', usable);
   assert.equal(grok.origin, 'reviewers');
   assert.match(grok.command, /--grok-exec --mode scan /u, '--scanner Grok 照舊走 Grok 的隔離掃描入口');
@@ -63,7 +65,7 @@ test('Antigravity 掃描指令：經 --agy-exec 隔離箱起；填好、拆好�
   assert.equal(parsed.model, 'gemini-4-neon-xhigh');
   assert.equal(parsed.effort, 'xhigh');
   // 直接起 agy、或在指令列帶權限設定與跳過權限的旗標，都會繞過箱子
-  assert.doesNotMatch(scanCommand, /(?:^|[\s;&|(])agy(?:\s|$)|--settings|--dangerously-skip-permissions|--sandbox|--add-dir/u);
+  assert.doesNotMatch(row.scanCommand, /(?:^|[\s;&|(])agy(?:\s|$)|--settings|--dangerously-skip-permissions|--sandbox|--add-dir/u);
 });
 
 test('--agy-version 跟 Antigravity 列 verified 記的實測版本一致', SKIP, () => {
@@ -131,4 +133,26 @@ test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱�
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('換預設掃描者、停掃之後（記憶體裡改真設定、不寫檔）：Antigravity 照樣是只做掃描、設定檢查沒有問題；換掃描者後指名它解出來的跟換之前預設那一份相同，停掃後照舊拒絕（理財 FIN-076）', SKIP, () => {
+  const usable = settings.participants.map((p) => p.id);
+  const before = reviewLaunch.resolveScannerSpec(settings, undefined, usable);
+  const claude = (settings.reviewers || []).find((r) => r && r.participant === 'Claude');
+  assert.ok(claude, '換掃描者要用 Claude 那一列');
+  const switched = {
+    ...settings,
+    scanner: { ...settings.scanner, participant: 'Claude', tool: 'Claude CLI', source: claude.source, strongest: claude.strongest, maxEffort: claude.maxEffort, command: reviewLaunch.deriveScanCommand(claude.command) },
+  };
+  assert.equal(reviewLaunch.resolveScannerSpec(switched, undefined, usable).scanner, 'Claude', '前提：不帶 --scanner 解出來的已換成 Claude');
+  assert.equal(reviewLaunch.isScanOnlyReviewer(switched, row), true);
+  assert.deepEqual(reviewLaunch.templateProblems(switched), []);
+  const named = reviewLaunch.resolveScannerSpec(switched, 'Antigravity', usable);
+  for (const k of ['command', 'strongest', 'maxEffort', 'source']) {
+    assert.equal(named[k], before[k], `換掃描者後 --scanner Antigravity 的 ${k} 要跟換之前預設那一份相同`);
+  }
+  const stopped = { ...settings, scanner: { ...settings.scanner, tool: '無' } };
+  assert.equal(reviewLaunch.isScanOnlyReviewer(stopped, row), true);
+  assert.deepEqual(reviewLaunch.templateProblems(stopped), []);
+  assert.throws(() => reviewLaunch.resolveScannerSpec(stopped, 'Antigravity', usable), /本專案沒有設定掃描者/u, '停掃後指名 Antigravity 照舊拒絕');
 });

@@ -311,39 +311,57 @@ function askPlatform(platform, settings, op, args) {
 /** 啟動指令樣板認得的記號（launch 裡 tokens 那一張，順序無關）。 */
 const COMMAND_TOKENS = ['model', 'effort', 'reviewTree', 'mutationCopy', 'promptFile', 'outFile', 'change', 'project'];
 const SCAN_COMMAND_TOKENS = ['model', 'effort', 'scanTree', 'promptFile', 'outFile', 'change', 'project'];
-/** 設定裡填了的樣板逐一核：登記了的複審者與掃描者格位都有、記號都認得、啟動指令帶著模型、推理與工作樹路徑。回問題清單；沒登記的不核（新專案還沒填）。 */
 /**
- * 只做掃描的那一列：reviewers 裡的參與者正是 scanner.participant、而且那一列的複審指令留「未設定」。
- * 送審產生器開樹前就拒絕它當複審者、設定檢查不把那一格算成漏填、開工體檢的座位只收掃描那一份——三處都問這一支。
- * 不是掃描者的列沒填指令，照舊是漏填。
+ * 只做掃描的那一列：複審指令留「未設定」、這一列自己的掃描指令（scanCommand）有填。只看那一列自己，不看它是不是預設掃描者：
+ * 換掃描者或停掃之後，這個座位的掃描指令還在設定裡，設定檢查與開工體檢照常認得它（理財 FIN-076；套件 #149 ⚖️ Fable 代裁）。
+ * 送審產生器開樹前就拒絕它當複審者、設定檢查不把複審指令那一格算成漏填、開工體檢的座位只收掃描那一份——三處都問這一支。
+ * 兩種指令都沒填的列照舊是漏填。第一個參數不參與判斷；留著是讓呼叫點與考題的叫法不必跟著判法改。
  */
 function isScanOnlyReviewer(settings, row) {
-  const sc = (settings && settings.scanner) || {};
-  return Boolean(row) && filled(row.participant) && !filled(row.command)
-    && sc.tool !== '無' && filled(sc.participant) && sc.participant === row.participant;
+  return Boolean(row) && filled(row.participant) && !filled(row.command) && filled(row.scanCommand);
 }
 
+/**
+ * 設定裡填了的樣板逐一核：登記了的複審者與掃描者格位都有、記號都認得、啟動指令帶著模型、推理與工作樹路徑；
+ * 預設掃描者那一列自己填了 scanCommand 時，要跟 scanner.command 逐字相同。回問題清單；沒登記的不核（新專案還沒填）。
+ */
 function templateProblems(settings) {
   const out = [];
   const tokensOf = (t) => [...String(t).matchAll(TOKEN)].map((m) => m[1]);
+  const sc = settings.scanner || {};
+  // 掃描沒停用（scanner.tool、scanner.participant 都不是「無」）又登記了預設掃描者，才有「預設掃描者那一列」
+  const defaultScanner = sc.tool !== '無' && filled(sc.participant) && sc.participant.trim() !== '無' ? sc.participant : null;
   for (const r of Array.isArray(settings.reviewers) ? settings.reviewers : []) {
     if (!r || !filled(r.participant)) continue;
+    const isDefaultScanner = defaultScanner !== null && r.participant === defaultScanner;
     // 登記了一位複審者，產生器就要得到它的來源字串與啟動樣板（設定形狀那題對陣列只看「是陣列」，少一格看不出來）；
     // 只做掃描的那一列例外：複審指令刻意不填
     const scanOnly = isScanOnlyReviewer(settings, r);
-    for (const k of ['source', 'command']) if (!filled(r[k]) && !(k === 'command' && scanOnly)) out.push(`「${r.participant}」的 ${k} 還沒填`);
-    if (!filled(r.command)) continue;
-    const used = tokensOf(r.command);
-    const bad = used.filter((t) => !COMMAND_TOKENS.includes(t));
-    if (bad.length) out.push(`「${r.participant}」的啟動指令樣板有認不得的記號：${bad.join('、')}`);
-    for (const t of ['model', 'effort', 'reviewTree']) if (!used.includes(t)) out.push(`「${r.participant}」的啟動指令樣板沒帶 {${t}}`);
-    const scanCmd = filled(r.scanCommand) ? r.scanCommand : deriveScanCommand(r.command);
-    const scanUsed = tokensOf(scanCmd);
-    const scanBad = scanUsed.filter((t) => !SCAN_COMMAND_TOKENS.includes(t));
-    if (scanBad.length) out.push(`「${r.participant}」轉換後的掃描啟動指令樣板有認不得的記號：${scanBad.join('、')}`);
-    for (const t of ['model', 'effort', 'scanTree']) if (!scanUsed.includes(t)) out.push(`「${r.participant}」轉換後的掃描啟動指令樣板沒帶 {${t}}`);
+    if (!filled(r.source)) out.push(`「${r.participant}」的 source 還沒填`);
+    if (!filled(r.command) && !scanOnly) {
+      // 預設掃描者那一列兩種指令都沒填，多半是掃描指令只寫在 scanner.command、這一列沒放一份：指路補上
+      out.push(`「${r.participant}」的 command 還沒填${isDefaultScanner ? '（它是預設掃描者；只做掃描的話，把 scanner.command 那一行也填進這一列的 scanCommand）' : ''}`);
+    }
+    if (filled(r.command)) {
+      const used = tokensOf(r.command);
+      const bad = used.filter((t) => !COMMAND_TOKENS.includes(t));
+      if (bad.length) out.push(`「${r.participant}」的啟動指令樣板有認不得的記號：${bad.join('、')}`);
+      for (const t of ['model', 'effort', 'reviewTree']) if (!used.includes(t)) out.push(`「${r.participant}」的啟動指令樣板沒帶 {${t}}`);
+    }
+    // 只做掃描的那一列也驗：--scanner 指名它時用的就是它自己這一份
+    const scanCmd = filled(r.scanCommand) ? r.scanCommand : (filled(r.command) ? deriveScanCommand(r.command) : '');
+    if (scanCmd) {
+      const scanUsed = tokensOf(scanCmd);
+      const scanBad = scanUsed.filter((t) => !SCAN_COMMAND_TOKENS.includes(t));
+      if (scanBad.length) out.push(`「${r.participant}」轉換後的掃描啟動指令樣板有認不得的記號：${scanBad.join('、')}`);
+      for (const t of ['model', 'effort', 'scanTree']) if (!scanUsed.includes(t)) out.push(`「${r.participant}」轉換後的掃描啟動指令樣板沒帶 {${t}}`);
+    }
+    // 同一位掃描者的掃描指令在設定裡有兩份時逐字比，不去空白、不正規化：兩份各改各的就在這裡紅。
+    // 只比預設掃描者那一列自己填的 scanCommand；由複審指令轉換來的、不是預設掃描者的列都不比
+    if (isDefaultScanner && filled(r.scanCommand) && r.scanCommand !== sc.command) {
+      out.push(`「${r.participant}」是預設掃描者：這一列的 scanCommand 跟 scanner.command 不同（兩份要逐字相同；改掃描指令時兩處一起改）`);
+    }
   }
-  const sc = settings.scanner || {};
   if (((filled(sc.participant) && sc.participant.trim() !== '無') || filled(sc.command)) && sc.tool !== '無') {
     for (const k of ['participant', 'strongest', 'maxEffort', 'source', 'command']) {
       if (!filled(sc[k])) out.push(`scanner.${k} 還沒填`);
@@ -374,7 +392,7 @@ function launch(changeArg, reviewerArg, { settings = readSettings(), platform = 
   const entry = (Array.isArray(settings.reviewers) ? settings.reviewers : []).find((r) => r && r.participant === reviewer);
   if (!entry) throw new LaunchError(`專案設定的 reviewers 沒有「${reviewer}」那一列：不知道它用什麼模型、怎麼起`);
   if (isScanOnlyReviewer(settings, entry)) {
-    throw new LaunchError(`「${reviewer}」在本專案只登記為掃描者（reviewers 那一列的複審指令刻意留「未設定」）：不能當正式複審者`);
+    throw new LaunchError(`「${reviewer}」在本專案只登記為掃描者（reviewers 那一列的複審指令刻意留「未設定」、只填了掃描指令 scanCommand）：不能當正式複審者`);
   }
   for (const k of ['strongest', 'maxEffort', 'autoMode', 'source', 'command']) {
     if (!filled(entry[k])) throw new LaunchError(`專案設定裡「${reviewer}」那一列的 ${k} 還沒填`);
