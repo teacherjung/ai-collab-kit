@@ -329,11 +329,13 @@ function templateProblems(settings) {
   const out = [];
   const tokensOf = (t) => [...String(t).matchAll(TOKEN)].map((m) => m[1]);
   const sc = settings.scanner || {};
-  // 掃描沒停用（scanner.tool、scanner.participant 都不是「無」）又登記了預設掃描者，才有「預設掃描者那一列」
-  const defaultScanner = sc.tool !== '無' && filled(sc.participant) && sc.participant.trim() !== '無' ? sc.participant : null;
+  const { usable } = rolesOf(settings);
+  // 掃描沒停用（scanner.tool、scanner.participant 都不是「無」）又登記了預設掃描者，才有「預設掃描者那一列」。
+  // 認人跟 resolveScannerSpec 一樣過 canonicalRole：識別值帶頭尾空白的設定，解析器照樣認得，這裡也要認得（套件 #149 r1 R3）
+  const defaultScanner = sc.tool !== '無' && filled(sc.participant) && sc.participant.trim() !== '無' ? canonicalRole(sc.participant, usable) : null;
   for (const r of Array.isArray(settings.reviewers) ? settings.reviewers : []) {
     if (!r || !filled(r.participant)) continue;
-    const isDefaultScanner = defaultScanner !== null && r.participant === defaultScanner;
+    const isDefaultScanner = defaultScanner !== null && canonicalRole(r.participant, usable) === defaultScanner;
     // 登記了一位複審者，產生器就要得到它的來源字串與啟動樣板（設定形狀那題對陣列只看「是陣列」，少一格看不出來）；
     // 只做掃描的那一列例外：複審指令刻意不填
     const scanOnly = isScanOnlyReviewer(settings, r);
@@ -2327,7 +2329,9 @@ function deriveScanCommand(reviewCmd) {
 
 function resolveScannerSpec(settings, scannerArg, usable) {
   const sc = (settings && settings.scanner) || {};
-  if (sc.tool === '無') {
+  // 停掃有兩種寫法（scanner.tool 或 scanner.participant 填「無」）：兩種都不掃，帶 --scanner 指名誰都拒絕（套件 #149 ⚖️ 第 1、5 點）。
+  // 不然各列自己帶的 scanCommand 會讓「本專案無掃描者」照樣起得了掃描。participant 留「未設定」不算停掃：沒有預設，照舊可以指名
+  if (sc.tool === '無' || (typeof sc.participant === 'string' && sc.participant.trim() === '無')) {
     throw new LaunchError('本專案沒有設定掃描者（PR說明的「### 複審後掃」下寫「未執行：本專案無掃描者」）');
   }
   const hasConfigured = filled(sc.participant) && sc.participant.trim() !== '無';

@@ -379,8 +379,9 @@ function collectSeats(settings = {}) {
     const existing = seats.get(sc.participant);
     if (existing) {
       existing.roles.push('掃描者');
-      // 預設掃描者那一列自己的 scanCommand 跟 scanner 這一份同指令、同模型、同推理時，點火不重跑同一份
-      const same = existing.probeSpecs.some((p) => p.mode === 'scan' && p.command === scanSpec.command && p.model === scanSpec.model && p.effort === scanSpec.effort);
+      // 預設掃描者那一列自己的 scanCommand 跟 scanner 這一份同指令、同模型、同推理、同來源字串時，點火不重跑同一份。
+      // 來源字串也比：它會進點火提示與收件核驗，驗過列內那一份不代表預設那一份（套件 #149 r1 R2）
+      const same = existing.probeSpecs.some((p) => p.mode === 'scan' && p.command === scanSpec.command && p.model === scanSpec.model && p.effort === scanSpec.effort && p.source === scanSpec.source);
       if (!same) {
         existing.commands.push(sc.command);
         existing.probeSpecs.push(scanSpec);

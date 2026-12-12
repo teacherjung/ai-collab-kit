@@ -6408,7 +6408,7 @@ test('unwrapScanOutput / prepareVerdict / prepareScan：支援 agy --output-form
   }
 });
 
-test('只做掃描的那一列：複審指令留「未設定」、自己的 scanCommand 有填＝只做掃描，不看它是不是預設掃描者；它是預設、換成別人、兩種停掃寫法都不算漏填，送審產生器開樹與問平台之前就拒絕（理財 FIN-076）', () => {
+test('只做掃描的那一列：複審指令留「未設定」、自己的 scanCommand 有填＝只做掃描，不看它是不是預設掃描者；它是預設、換成別人、沒登記預設、兩種停掃寫法都不算漏填，送審產生器開樹與問平台之前就拒絕（理財 FIN-076）', () => {
   const SCAN = 'beta scan --model {model} --effort {effort} -C {scanTree} < {promptFile} > {outFile}';
   const scanOnly = { participant: 'Beta', strongest: 'm-strong', second: 'm-second', maxEffort: 'max', autoMode: 'ultra', source: 'beta CLI', launch: '只掃描', command: '未設定', scanCommand: SCAN, machine: 'x', promptOnly: 'x', verified: '' };
   const usable = ['Boss', 'Alpha', 'Beta'];
@@ -6416,6 +6416,7 @@ test('只做掃描的那一列：複審指令留「未設定」、自己的 scan
   const cases = {
     它是預設掃描者: { participant: 'Beta', tool: 'beta', source: 'beta CLI', strongest: 'm-strong', maxEffort: 'max', command: SCAN },
     預設掃描者是別人: alphaScanner,
+    '沒登記預設掃描者（participant 留「未設定」）': { participant: '未設定', tool: '未設定', strongest: '未設定', maxEffort: '未設定', source: '未設定', command: '未設定' },
     '停掃（scanner.tool 填「無」）': { ...alphaScanner, tool: '無' },
     '停掃（scanner.participant 填「無」）': { participant: '無', tool: '未設定', strongest: '未設定', maxEffort: '未設定', source: '未設定', command: '未設定' },
   };
@@ -6441,11 +6442,17 @@ test('只做掃描的那一列：複審指令留「未設定」、自己的 scan
     { scanner: named.scanner, command: named.command, strongest: named.strongest, maxEffort: named.maxEffort, source: named.source },
     { scanner: 'Beta', command: SCAN, strongest: 'm-strong', maxEffort: 'max', source: 'beta CLI' },
   );
-  // 停掃（scanner.tool 填「無」）：指名任何人照舊拒絕
-  assert.throws(
-    () => resolveScannerSpec(settingsFor({ reviewers: [scanOnly], scanner: cases['停掃（scanner.tool 填「無」）'] }), 'Beta', usable),
-    /本專案沒有設定掃描者/u,
-  );
+  // 兩種停掃寫法：不帶 --scanner、指名誰都拒絕——各列自己帶的 scanCommand 不能讓「本專案無掃描者」照樣起得了掃描（套件 #149 r1 R1）
+  for (const stop of ['停掃（scanner.tool 填「無」）', '停掃（scanner.participant 填「無」）']) {
+    const stopped = settingsFor({ reviewers: [scanOnly], scanner: cases[stop] });
+    for (const arg of [null, 'Beta']) {
+      assert.throws(() => resolveScannerSpec(stopped, arg, usable), /本專案沒有設定掃描者/u, `${stop}：--scanner ${arg}`);
+    }
+  }
+  // 沒登記預設掃描者（participant 留「未設定」）不算停掃：不帶 --scanner 拒絕，指名照舊用那一列自己的掃描指令
+  const noDefault = settingsFor({ reviewers: [scanOnly], scanner: cases['沒登記預設掃描者（participant 留「未設定」）'] });
+  assert.throws(() => resolveScannerSpec(noDefault, null, usable), /本專案沒有設定掃描者/u);
+  assert.equal(resolveScannerSpec(noDefault, 'Beta', usable).command, SCAN);
 });
 
 test('兩種指令都沒填的列照舊是漏填、不能當複審者；它剛好是預設掃描者時，訊息指路把 scanner.command 那一行也填進這一列的 scanCommand（理財 FIN-076）', () => {
@@ -6492,6 +6499,14 @@ test('預設掃描者那一列自己填的 scanCommand 要跟 scanner.command �
   assert.equal(problemsOf({ command: reviewCmd }, betaScanner(SCAN)), '', '轉換來的掃描指令不跟 scanner.command 比');
   assert.equal(problemsOf({ scanCommand: SCAN }, alphaScanner), '', '不是預設掃描者的列，自己的 scanCommand 跟 scanner.command 不同是常態');
   assert.equal(problemsOf({ scanCommand: SCAN }, { ...betaScanner(`${SCAN} `), tool: '無' }), '', '停掃時不比');
+  // 認「預設掃描者那一列」跟掃描解析器同一支正規化：識別值帶頭尾空白也是同一位，兩份不同照樣要報（套件 #149 r1 R3）
+  const padded = { ...betaScanner(SCAN), participant: ' Beta ' };
+  assert.equal(
+    resolveScannerSpec(settingsFor({ reviewers: [row({ scanCommand: `${SCAN} ` })], scanner: padded }), null, ['Boss', 'Alpha', 'Beta']).scanner,
+    'Beta',
+    '前提：帶頭尾空白的識別值，掃描解析器認得是 Beta',
+  );
+  assert.match(problemsOf({ scanCommand: `${SCAN} ` }, padded), DIFF);
   // 只做掃描那一列的 scanCommand：--scanner 指名它時用的就是這一份，記號照驗
   assert.match(problemsOf({ scanCommand: 'beta scan --model {model} --effort {effort}' }, alphaScanner), /「Beta」轉換後的掃描啟動指令樣板沒帶 \{scanTree\}/u);
   assert.match(problemsOf({ scanCommand: `${SCAN} --add {mutationCopy}` }, alphaScanner), /「Beta」轉換後的掃描啟動指令樣板有認不得的記號：mutationCopy/u);

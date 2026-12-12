@@ -315,6 +315,11 @@ test('③-2 collectSeats：各列自己的 scanCommand 也收進體檢與點火�
   assert.deepEqual(specsOf(grokScanner), [['review', grok.command, 'grok-4.7'], ['scan', grokScan, 'grok-4.7']]);
   // 兩份不一樣（scanner 那一份換了模型）：兩份都點火
   assert.deepEqual(specsOf({ ...grokScanner, strongest: 'grok-4.8' }), [['review', grok.command, 'grok-4.7'], ['scan', grokScan, 'grok-4.7'], ['scan', grokScan, 'grok-4.8']]);
+  // 只差推理、或只差來源字串，也是兩份都點火：來源字串會進點火提示與收件核驗，驗過列內那一份不代表預設那一份（套件 #149 r1 R2、R4）
+  const scanSpecsOf = (scanner) => collectSeats({ reviewers: [grok, claude], scanner }).get('Grok').probeSpecs.filter((p) => p.mode === 'scan').map((p) => [p.effort, p.source]);
+  assert.deepEqual(scanSpecsOf({ ...grokScanner, maxEffort: 'high' }), [['xhigh', 'Grok CLI'], ['high', 'Grok CLI']]);
+  assert.deepEqual(scanSpecsOf({ ...grokScanner, source: 'Grok CLI｜typo' }), [['xhigh', 'Grok CLI'], ['xhigh', 'Grok CLI｜typo']]);
+  assert.deepEqual(scanSpecsOf(grokScanner), [['xhigh', 'Grok CLI']], '指令、模型、推理、來源字串都相同：只點火一次');
 });
 
 test('④ 真的跑一遍指令（空白設定的複本）：設定未填，退 2', () => {
@@ -2541,6 +2546,55 @@ test('只做掃描的座位不靠「現在是不是預設掃描者」認：它�
       assert.match(ran[0], /^node tools\/review-launch\.js --agy-exec --mode scan /u, name);
       assert.equal(probed.probes[0].ok, true, `${name}：${probed.lines.join('\n')}`);
     }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('只做掃描的座位：預設掃描者那一份只差來源字串時兩份都點火，預設那一份的來源字串壞掉照樣報紅、不被列內那一份蓋過（套件 #149 r1 R2）', async () => {
+  const { AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-scan-source-')));
+  try {
+    const agyBin = path.join(home, AGY_BIN_REL);
+    const loginFile = path.join(home, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
+    fs.mkdirSync(path.dirname(agyBin), { recursive: true });
+    fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+    fs.mkdirSync(path.dirname(loginFile), { recursive: true });
+    fs.writeFileSync(loginFile, 'synthetic', { mode: 0o600 });
+    const agyScan = 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3';
+    const settingsWith = (scannerSource) => ({
+      participants: [{ role: '裁示者（人）', id: 'Boss', account: 'boss' }, { role: 'AI 甲', id: 'Delta', account: 'ai' }],
+      defaultDivision: { implementer: 'Boss', reviewer: 'Boss' },
+      platform: { project: 'fake/repo' },
+      reviewers: [{ participant: 'Delta', strongest: 'm-strong', second: '未設定', maxEffort: 'high', autoMode: '不開', source: 'Delta CLI', command: '未設定', scanCommand: agyScan }],
+      scanner: { participant: 'Delta', tool: 'Delta CLI', source: scannerSource, strongest: 'm-strong', maxEffort: 'high', command: agyScan },
+    });
+    const probe = async (settings) => {
+      const ran = [];
+      const res = await probeSeats(settings, {
+        env: { PATH: '/usr/bin:/bin' },
+        homedir: home,
+        seatFilter: 'Delta',
+        spawnSyncImpl: (_bin, args) => {
+          const cmd = args[1];
+          ran.push(cmd);
+          const outFile = /--out\s+(\S+)/u.exec(cmd)[1];
+          const promptFile = /--prompt-file\s+(\S+)/u.exec(cmd)[1];
+          // 假的執行器：照點火提示原樣輸出（提示第一行是說明，第二行起是要原樣輸出的內容）
+          fs.writeFileSync(outFile, fs.readFileSync(promptFile, 'utf8').split('\n').slice(1).join('\n'));
+          return { status: 0, stdout: '', stderr: '' };
+        },
+      });
+      return { ran, res };
+    };
+    // 對照：來源字串也相同，只點火一次、通過
+    const same = await probe(settingsWith('Delta CLI'));
+    assert.equal(same.ran.length, 1);
+    assert.equal(same.res.probes[0].ok, true, same.res.lines.join('\n'));
+    // 預設那一份的來源字串夾了標頭分隔符：兩份都點火，預設那一份收件核驗不過，座位報紅
+    const broken = await probe(settingsWith('Delta CLI｜typo'));
+    assert.equal(broken.ran.length, 2, '只差來源字串也要兩份都點火');
+    assert.equal(broken.res.probes[0].ok, false, broken.res.lines.join('\n'));
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

@@ -151,8 +151,15 @@ test('換預設掃描者、停掃之後（記憶體裡改真設定、不寫檔�
   for (const k of ['command', 'strongest', 'maxEffort', 'source']) {
     assert.equal(named[k], before[k], `換掃描者後 --scanner Antigravity 的 ${k} 要跟換之前預設那一份相同`);
   }
-  const stopped = { ...settings, scanner: { ...settings.scanner, tool: '無' } };
-  assert.equal(reviewLaunch.isScanOnlyReviewer(stopped, row), true);
-  assert.deepEqual(reviewLaunch.templateProblems(stopped), []);
-  assert.throws(() => reviewLaunch.resolveScannerSpec(stopped, 'Antigravity', usable), /本專案沒有設定掃描者/u, '停掃後指名 Antigravity 照舊拒絕');
+  // 兩種停掃寫法（scanner.tool 或 scanner.participant 填「無」）：指名 Antigravity 都拒絕（套件 #149 r1 R1）
+  const stopForms = {
+    'tool 填「無」': { ...settings.scanner, tool: '無' },
+    'participant 填「無」': { participant: '無', tool: '未設定', strongest: '未設定', maxEffort: '未設定', source: '未設定', command: '未設定' },
+  };
+  for (const [form, scanner] of Object.entries(stopForms)) {
+    const stopped = { ...settings, scanner };
+    assert.equal(reviewLaunch.isScanOnlyReviewer(stopped, row), true, form);
+    assert.deepEqual(reviewLaunch.templateProblems(stopped), [], form);
+    assert.throws(() => reviewLaunch.resolveScannerSpec(stopped, 'Antigravity', usable), /本專案沒有設定掃描者/u, `停掃（${form}）後指名 Antigravity 照舊拒絕`);
+  }
 });
