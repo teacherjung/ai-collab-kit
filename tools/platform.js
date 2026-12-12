@@ -307,7 +307,7 @@ function sleepSync(ms) {
  * 某一頁的指令退了非零（transient）就只重問那一頁；試滿還失敗，或錯的是形狀、JSON 這類重問也一樣的錯，
  * 就丟 PlatformError，訊息寫明是第幾頁、前面已經抓到幾則——**不回半份答案**（規矩 E5：抓不全不可以變成放行）。
  * 同一則（id 相同）在後面的頁又出現就只留第一次：翻頁途中前面插進新的一則，後面的頁會往後挪、重複一則，沒有漏。
- * 一頁裡全部都是前面出現過的＝那條指令多半沒照頁數翻，丟錯。
+ * 一頁裡全部都是前面出現過的＝那條指令多半沒照頁數翻，丟錯。答案不是陣列（含注入的假平台什麼都沒回）＝丟錯、不重問。
  * ⚠️ 守不到的（照實說）：①翻頁途中有人**刪掉**前面的留言，後面的頁往前挪、會漏掉一則，這裡看不出來——
  *    allComments 用 --paginate 一次翻完也一樣，重試的等待只是讓這個窗口長一點；②平台在中間某一頁回了空陣列、
  *    退出碼卻是 0，這裡會當成「翻完了」；③頁數對不對、順序對不對是那條登記指令的責任（跟 allComments 一樣）。
@@ -321,9 +321,12 @@ function askEveryPage(opName, { settings = readSettings(), ask: askFn = ask, sle
   const seen = new Set();
   for (let page = 1; page <= maxPages; page += 1) {
     let items;
-    for (let attempt = 1; items === undefined; attempt += 1) {
+    // 問成功（沒丟錯）就離開重問迴圈，回來的是什麼交給下面的陣列檢查。拿「答案還是 undefined」當續問條件的話，
+    // 注入的假平台回 undefined 時既不丟錯、也不累計次數，會一直問下去（套件 #150 掃描第 1 條）
+    for (let attempt = 1; ; attempt += 1) {
       try {
         items = askFn(opName, { page: String(page) }, { settings });
+        break;
       } catch (e) {
         if (!(e instanceof PlatformError || (e && e.name === 'PlatformError'))) throw e;
         const sofar = `前 ${page - 1} 頁已抓到 ${out.length} 則`;

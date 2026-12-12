@@ -18,7 +18,7 @@
 //     而它的「取值」與「併頁」兩個選項互斥，於是單靠它印不出單一 JSON。
 //   ⑦一頁一頁問（askEveryPage）：問到空頁為止；退非零（transient）只重問那一頁、等待照 RETRY_WAITS_MS；
 //     試滿還失敗、或重問也一樣的錯（形狀、JSON、參數）＝丟錯並說第幾頁、前面抓到幾則，**不回半份**；
-//     重複的同一則只留一次，整頁重複或翻不到空頁＝丟錯；選填動作沒登記不算缺。
+//     重複的同一則只留一次，整頁重複或翻不到空頁＝丟錯；答案不是陣列（含假平台什麼都沒回）＝丟錯、不重問；選填動作沒登記不算缺。
 //   ⑧讀整個專案的留言（askAllComments）：登記了 allCommentsPage 就一頁一頁問、不問 allComments；沒登記（缺、填未設定）只問一次
 //     allComments；設定照樣交給平台；平台物件的方法照 platform.ask(...) 呼叫（方法裡用 this 照常）；某一頁試滿還失敗照樣丟錯、說第幾頁。
 //
@@ -341,6 +341,17 @@ test('一頁一頁問：重問也一樣的錯（形狀、JSON、參數）不重�
     (e) => e instanceof PlatformError && /^第 2 頁抓不到（前 1 頁已抓到 1 則）：/u.test(e.message));
   assert.deepEqual(slept, [], '翻譯錯了重問也一樣，不等不重問');
   assert.throws(() => askEveryPage('allCommentsPage', { settings: {}, ask: pagedAsk([() => { throw new TypeError('程式寫錯'); }]), sleep: () => {} }), TypeError);
+});
+
+test('一頁一頁問：答案不是陣列（含什麼都沒回的 undefined）＝丟錯並說第幾頁，那一頁只問一次', () => {
+  for (const [what, bad] of [['undefined', undefined], ['null', null], ['物件', { id: 'x' }]]) {
+    let calls = 0;
+    // 呼叫次數設上限：退回「答案還是 undefined 就續問」的寫法時，這一題在上限處丟普通錯而轉紅，不會讓整份考卷卡住
+    const ask = (op, args) => { calls += 1; if (calls > 20) throw new Error('一直問下去'); return args.page === '1' ? [row('a')] : bad; };
+    assert.throws(() => askEveryPage('allCommentsPage', { settings: {}, ask, sleep: () => {} }),
+      (e) => e instanceof PlatformError && e.message === '第 2 頁的答案不是一個陣列', what);
+    assert.equal(calls, 2, `${what}：第 2 頁只問一次`);
+  }
 });
 
 test('一頁一頁問：後面的頁重複出現的同一則只留一次；整頁都重複、翻不到空頁、動作不對都丟錯', () => {
