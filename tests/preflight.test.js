@@ -20,7 +20,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { gitEnv } = require('../tools/git-env.js');
-const { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich } = require('../tools/preflight.js');
+const { collectSeats, run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich } = require('../tools/preflight.js');
 const { runInCopy, unfilled } = require('./helpers/kit-copy.js');
 
 test('① parseArgs 與 extractCommandSpec：合法參數與壞參數分類', async () => {
@@ -263,6 +263,25 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
     assert.equal(splitRoleRes.seats[0].authReady, false);
     assert.equal(splitRoleRes.seats[0].ok, false);
 
+    // 掃描指令寫在這一列自己的 scanCommand、預設掃描者是別人或停掃時，也要驗盒外憑證檔（理財 FIN-063：只看各列的複審指令會漏掉這一份）
+    for (const scanner of [{ participant: 'Claude', tool: 'Claude CLI', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'claude -p' }, { tool: '無' }]) {
+      const ownScanRes = checkSeats({
+        defaultDivision: { implementer: 'Gemini', reviewer: 'Grok' },
+        reviewers: [
+          { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'grok -p', scanCommand: 'node tools/review-launch.js --grok-exec --mode scan' },
+        ],
+        scanner,
+      }, {
+        which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp }),
+        homedir: tmp,
+        authFile: path.join(tmp, 'missing-auth.json'),
+      });
+      const ownScanSeat = ownScanRes.seats.find((s) => s.participant === 'Grok');
+      assert.equal(ownScanSeat.usesGrokExec, true, `這一列自己的掃描指令走 --grok-exec 時必須驗憑證檔（掃描者：${scanner.participant || '停掃'}）`);
+      assert.equal(ownScanSeat.authReady, false);
+      assert.equal(ownScanSeat.ok, false);
+    }
+
     // 符號連結的 auth.json 不算一般檔案
     const linkAuth = path.join(tmp, 'link-auth.json');
     fs.symlinkSync(authFile, linkAuth);
@@ -275,6 +294,46 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
     assert.equal(grokSeat.ok, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('③-2 collectSeats：各列自己的 scanCommand 也收進體檢與點火（理財 FIN-063），跟預設掃描者那一份相同時只點火一次；識別值帶頭尾空白或大小寫不同照樣是同一個座位', () => {
+  const grokScan = 'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}';
+  const grok = { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort}', scanCommand: grokScan };
+  const claude = { participant: 'Claude', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'cd {reviewTree} && claude -p x --model {model} --effort {effort}' };
+  const claudeScanner = { participant: 'Claude', tool: 'Claude CLI', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'cd {scanTree} && claude -p x --model {model} --effort {effort}' };
+  const grokScanner = { participant: 'Grok', tool: 'Grok CLI', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: grokScan };
+  const specsOf = (scanner) => collectSeats({ reviewers: [grok, claude], scanner }).get('Grok').probeSpecs.map((p) => [p.mode, p.command, p.model]);
+  // 預設掃描者是別人、或停掃：這一列自己的掃描指令照樣收進來
+  for (const scanner of [claudeScanner, { tool: '無' }]) {
+    assert.deepEqual(specsOf(scanner), [['review', grok.command, 'grok-4.7'], ['scan', grokScan, 'grok-4.7']], `掃描者：${scanner.participant || '停掃'}`);
+    assert.deepEqual(collectSeats({ reviewers: [grok, claude], scanner }).get('Grok').commands, [grok.command, grokScan]);
+  }
+  // 沒填 scanCommand 的列只有複審那一份
+  assert.deepEqual(collectSeats({ reviewers: [claude], scanner: { tool: '無' } }).get('Claude').probeSpecs.map((p) => p.mode), ['review']);
+  // 預設掃描者就是這一列、兩份同指令同模型同推理：點火只跑一次掃描
+  assert.deepEqual(specsOf(grokScanner), [['review', grok.command, 'grok-4.7'], ['scan', grokScan, 'grok-4.7']]);
+  // 兩份不一樣（scanner 那一份換了模型）：兩份都點火
+  assert.deepEqual(specsOf({ ...grokScanner, strongest: 'grok-4.8' }), [['review', grok.command, 'grok-4.7'], ['scan', grokScan, 'grok-4.7'], ['scan', grokScan, 'grok-4.8']]);
+  // 只差推理、或只差來源字串，也是兩份都點火：來源字串會進點火提示與收件核驗，驗過列內那一份不代表預設那一份（套件 #149 r1 R2、R4）
+  const scanSpecsOf = (scanner) => collectSeats({ reviewers: [grok, claude], scanner }).get('Grok').probeSpecs.filter((p) => p.mode === 'scan').map((p) => [p.effort, p.source]);
+  assert.deepEqual(scanSpecsOf({ ...grokScanner, maxEffort: 'high' }), [['xhigh', 'Grok CLI'], ['high', 'Grok CLI']]);
+  assert.deepEqual(scanSpecsOf({ ...grokScanner, source: 'Grok CLI｜typo' }), [['xhigh', 'Grok CLI'], ['xhigh', 'Grok CLI｜typo']]);
+  assert.deepEqual(scanSpecsOf(grokScanner), [['xhigh', 'Grok CLI']], '指令、模型、推理、來源字串都相同：只點火一次');
+  // 識別值帶頭尾空白或大小寫不同：掃描解析器認得是同一位，座位也只有一個、key 是登記的識別值（套件 #149 掃描第 2 條）
+  const participants = [{ id: 'Grok' }, { id: 'Claude' }];
+  for (const [label, reviewers, scanner, withParticipants] of [
+    ['預設掃描者帶頭尾空白', [grok, claude], { ...grokScanner, participant: ' Grok ' }, true],
+    ['預設掃描者大小寫不同', [grok, claude], { ...grokScanner, participant: 'grok' }, true],
+    ['那一列帶頭尾空白', [{ ...grok, participant: ' Grok ' }, claude], grokScanner, true],
+    // 設定裡沒有參與者名單（認不得任何識別值）：退回去頭尾空白之後比
+    ['沒有參與者名單、預設掃描者帶頭尾空白', [grok, claude], { ...grokScanner, participant: ' Grok ' }, false],
+  ]) {
+    const seats = collectSeats(withParticipants ? { participants, reviewers, scanner } : { reviewers, scanner });
+    assert.deepEqual([...seats.keys()], ['Grok', 'Claude'], label);
+    assert.equal(seats.get('Grok').participant, 'Grok', label);
+    assert.deepEqual(seats.get('Grok').roles, ['複審候選', '掃描候選', '掃描者'], label);
+    assert.deepEqual(seats.get('Grok').probeSpecs.map((p) => p.mode), ['review', 'scan'], `${label}：兩份掃描指令相同，只點火一次`);
   }
 });
 
@@ -2350,19 +2409,21 @@ test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只�
     fs.mkdirSync(path.dirname(agyBin), { recursive: true });
     fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
     const row = (participant) => ({ participant, strongest: 'm-strong', second: '未設定', maxEffort: 'high', autoMode: '不開', source: `${participant} CLI`, command: '未設定' });
+    const agyScan = 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3';
     const settings = {
       participants: [{ role: '裁示者（人）', id: 'Boss', account: 'boss' }, { role: 'AI 甲', id: 'Delta', account: 'ai' }, { role: 'AI 乙', id: 'Echo', account: 'ai' }],
       defaultDivision: { implementer: 'Boss', reviewer: 'Boss' },
       platform: { project: 'fake/repo' },
-      reviewers: [row('Delta'), row('Echo')],
-      scanner: { participant: 'Delta', tool: 'Delta CLI', source: 'Delta CLI', strongest: 'm-strong', maxEffort: 'high', command: 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3' },
+      // Delta：只做掃描（複審指令未設定、自己那一列帶一份跟 scanner.command 相同的掃描指令）；Echo：兩種指令都沒填
+      reviewers: [{ ...row('Delta'), scanCommand: agyScan }, row('Echo')],
+      scanner: { participant: 'Delta', tool: 'Delta CLI', source: 'Delta CLI', strongest: 'm-strong', maxEffort: 'high', command: agyScan },
     };
     const opts = { env: { PATH: '/usr/bin:/bin' }, homedir: home };
     const seat = (res, who) => res.seats.find((x) => x.participant === who);
     const missing = checkSeats(settings, opts);
     assert.equal(seat(missing, 'Delta').ok, false, '專用登入不在＝不就緒');
     assert.match(missing.lines.join('\n'), /Delta[^\n]*找不到 Antigravity 箱子專用登入/u);
-    // 不是掃描者、又沒填複審指令的那一列：照舊是漏填
+    // 兩種指令都沒填的那一列：照舊是漏填
     assert.match(missing.lines.join('\n'), /Echo[^\n]*啟動指令未填或無法解析執行檔/u);
     // 登入檔是符號連結：不算（隔離執行器也不跟隨）
     fs.mkdirSync(path.dirname(loginFile), { recursive: true });
@@ -2438,6 +2499,123 @@ test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只�
     ]) {
       assert.match(summarizeProbeFailure({ status: 2, stdout: '', stderr: text }, '', null), want, text);
     }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('只做掃描的座位不靠「現在是不是預設掃描者」認：它是預設、換成別人、兩種停掃寫法，座位都在、查的是隔離箱與專用登入、點火只跑一次掃描；停掃不多列一個叫「無」的座位（理財 FIN-076）', async () => {
+  const { AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-scan-only-')));
+  try {
+    const agyBin = path.join(home, AGY_BIN_REL);
+    const loginFile = path.join(home, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
+    fs.mkdirSync(path.dirname(agyBin), { recursive: true });
+    fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+    fs.mkdirSync(path.dirname(loginFile), { recursive: true });
+    fs.writeFileSync(loginFile, 'synthetic', { mode: 0o600 });
+    const agyScan = 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3';
+    const deltaScanner = { participant: 'Delta', tool: 'Delta CLI', source: 'Delta CLI', strongest: 'm-strong', maxEffort: 'high', command: agyScan };
+    const cases = {
+      它是預設掃描者: deltaScanner,
+      預設掃描者換成別人: { participant: 'Echo', tool: 'Echo CLI', source: 'Echo CLI', strongest: 'e-strong', maxEffort: 'max', command: 'echo-cli scan --model {model} --effort {effort} -C {scanTree}' },
+      '停掃（scanner.tool 填「無」）': { ...deltaScanner, tool: '無' },
+      '停掃（scanner.participant 填「無」）': { participant: '無', tool: '未設定', strongest: '未設定', maxEffort: '未設定', source: '未設定', command: '未設定' },
+    };
+    const opts = { env: { PATH: '/usr/bin:/bin' }, homedir: home };
+    for (const [name, scanner] of Object.entries(cases)) {
+      const settings = {
+        participants: [{ role: '裁示者（人）', id: 'Boss', account: 'boss' }, { role: 'AI 甲', id: 'Delta', account: 'ai' }, { role: 'AI 乙', id: 'Echo', account: 'ai' }],
+        defaultDivision: { implementer: 'Boss', reviewer: 'Boss' },
+        platform: { project: 'fake/repo' },
+        reviewers: [
+          { participant: 'Delta', strongest: 'm-strong', second: '未設定', maxEffort: 'high', autoMode: '不開', source: 'Delta CLI', command: '未設定', scanCommand: agyScan },
+          { participant: 'Echo', strongest: 'e-strong', second: '未設定', maxEffort: 'max', autoMode: '不開', source: 'Echo CLI', command: 'echo-cli run --model {model} --effort {effort} -C {reviewTree}' },
+        ],
+        scanner,
+      };
+      const res = checkSeats(settings, opts);
+      const text = res.lines.join('\n');
+      const seat = res.seats.find((x) => x.participant === 'Delta');
+      assert.ok(seat, `${name}：只做掃描的座位要在體檢清單裡`);
+      assert.equal(seat.ok, true, `${name}：${text}`);
+      assert.equal(seat.binPath, agyBin, `${name}：查的是隔離執行器會起的那一支 agy`);
+      assert.match(text, /Delta[^\n]*箱子專用登入就緒/u, name);
+      assert.doesNotMatch(text, /Delta[^\n]*啟動指令未填/u, `${name}：複審指令刻意未設定，不報未填`);
+      assert.ok(!res.seats.some((x) => x.participant === '無'), `${name}：不可多列一個叫「無」的座位`);
+      const ran = [];
+      const probed = await probeSeats(settings, {
+        ...opts,
+        seatFilter: 'Delta',
+        spawnSyncImpl: (_bin, args) => {
+          const cmd = args[1];
+          ran.push(cmd);
+          const outFile = /--out\s+(\S+)/u.exec(cmd)[1];
+          const promptFile = /--prompt-file\s+(\S+)/u.exec(cmd)[1];
+          // 假的執行器：照點火提示原樣輸出（提示第一行是說明，第二行起是要原樣輸出的內容）
+          fs.writeFileSync(outFile, fs.readFileSync(promptFile, 'utf8').split('\n').slice(1).join('\n'));
+          return { status: 0, stdout: '', stderr: '' };
+        },
+      });
+      assert.equal(ran.length, 1, `${name}：點火只跑一次（只跑掃描那一份，不先跑複審）`);
+      assert.match(ran[0], /^node tools\/review-launch\.js --agy-exec --mode scan /u, name);
+      assert.equal(probed.probes[0].ok, true, `${name}：${probed.lines.join('\n')}`);
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('只做掃描的座位：預設掃描者那一份只差來源字串時兩份都點火，預設那一份的來源字串壞掉照樣報紅、不被列內那一份蓋過（套件 #149 r1 R2）；預設掃描者的識別值帶頭尾空白也一樣', async () => {
+  const { AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-scan-source-')));
+  try {
+    const agyBin = path.join(home, AGY_BIN_REL);
+    const loginFile = path.join(home, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
+    fs.mkdirSync(path.dirname(agyBin), { recursive: true });
+    fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+    fs.mkdirSync(path.dirname(loginFile), { recursive: true });
+    fs.writeFileSync(loginFile, 'synthetic', { mode: 0o600 });
+    const agyScan = 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3';
+    const settingsWith = (scannerSource) => ({
+      participants: [{ role: '裁示者（人）', id: 'Boss', account: 'boss' }, { role: 'AI 甲', id: 'Delta', account: 'ai' }],
+      defaultDivision: { implementer: 'Boss', reviewer: 'Boss' },
+      platform: { project: 'fake/repo' },
+      reviewers: [{ participant: 'Delta', strongest: 'm-strong', second: '未設定', maxEffort: 'high', autoMode: '不開', source: 'Delta CLI', command: '未設定', scanCommand: agyScan }],
+      scanner: { participant: 'Delta', tool: 'Delta CLI', source: scannerSource, strongest: 'm-strong', maxEffort: 'high', command: agyScan },
+    });
+    const probe = async (settings) => {
+      const ran = [];
+      const res = await probeSeats(settings, {
+        env: { PATH: '/usr/bin:/bin' },
+        homedir: home,
+        seatFilter: 'Delta',
+        spawnSyncImpl: (_bin, args) => {
+          const cmd = args[1];
+          ran.push(cmd);
+          const outFile = /--out\s+(\S+)/u.exec(cmd)[1];
+          const promptFile = /--prompt-file\s+(\S+)/u.exec(cmd)[1];
+          // 假的執行器：照點火提示原樣輸出（提示第一行是說明，第二行起是要原樣輸出的內容）
+          fs.writeFileSync(outFile, fs.readFileSync(promptFile, 'utf8').split('\n').slice(1).join('\n'));
+          return { status: 0, stdout: '', stderr: '' };
+        },
+      });
+      return { ran, res };
+    };
+    // 對照：來源字串也相同，只點火一次、通過
+    const same = await probe(settingsWith('Delta CLI'));
+    assert.equal(same.ran.length, 1);
+    assert.equal(same.res.probes[0].ok, true, same.res.lines.join('\n'));
+    // 預設那一份的來源字串夾了標頭分隔符：兩份都點火，預設那一份收件核驗不過，座位報紅
+    const broken = await probe(settingsWith('Delta CLI｜typo'));
+    assert.equal(broken.ran.length, 2, '只差來源字串也要兩份都點火');
+    assert.equal(broken.res.probes[0].ok, false, broken.res.lines.join('\n'));
+    // 預設掃描者的識別值帶頭尾空白：照樣是 Delta 那一個座位，指定點火 Delta 也點到預設那一份（套件 #149 掃描第 2 條）
+    const paddedSettings = settingsWith('Delta CLI｜typo');
+    paddedSettings.scanner.participant = ' Delta ';
+    const padded = await probe(paddedSettings);
+    assert.equal(padded.ran.length, 2, '帶空白的預設掃描者也要點到預設那一份');
+    assert.equal(padded.res.probes[0].ok, false, padded.res.lines.join('\n'));
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
