@@ -20,7 +20,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { gitEnv } = require('../tools/git-env.js');
-const { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich } = require('../tools/preflight.js');
+const { collectSeats, run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich } = require('../tools/preflight.js');
 const { runInCopy, unfilled } = require('./helpers/kit-copy.js');
 
 test('① parseArgs 與 extractCommandSpec：合法參數與壞參數分類', async () => {
@@ -263,6 +263,25 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
     assert.equal(splitRoleRes.seats[0].authReady, false);
     assert.equal(splitRoleRes.seats[0].ok, false);
 
+    // 掃描指令寫在這一列自己的 scanCommand、預設掃描者是別人或停掃時，也要驗盒外憑證檔（理財 FIN-063：只看各列的複審指令會漏掉這一份）
+    for (const scanner of [{ participant: 'Claude', tool: 'Claude CLI', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'claude -p' }, { tool: '無' }]) {
+      const ownScanRes = checkSeats({
+        defaultDivision: { implementer: 'Gemini', reviewer: 'Grok' },
+        reviewers: [
+          { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'grok -p', scanCommand: 'node tools/review-launch.js --grok-exec --mode scan' },
+        ],
+        scanner,
+      }, {
+        which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp }),
+        homedir: tmp,
+        authFile: path.join(tmp, 'missing-auth.json'),
+      });
+      const ownScanSeat = ownScanRes.seats.find((s) => s.participant === 'Grok');
+      assert.equal(ownScanSeat.usesGrokExec, true, `這一列自己的掃描指令走 --grok-exec 時必須驗憑證檔（掃描者：${scanner.participant || '停掃'}）`);
+      assert.equal(ownScanSeat.authReady, false);
+      assert.equal(ownScanSeat.ok, false);
+    }
+
     // 符號連結的 auth.json 不算一般檔案
     const linkAuth = path.join(tmp, 'link-auth.json');
     fs.symlinkSync(authFile, linkAuth);
@@ -276,6 +295,26 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('③-2 collectSeats：各列自己的 scanCommand 也收進體檢與點火（理財 FIN-063），跟預設掃描者那一份相同時只點火一次', () => {
+  const grokScan = 'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}';
+  const grok = { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort}', scanCommand: grokScan };
+  const claude = { participant: 'Claude', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'cd {reviewTree} && claude -p x --model {model} --effort {effort}' };
+  const claudeScanner = { participant: 'Claude', tool: 'Claude CLI', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'cd {scanTree} && claude -p x --model {model} --effort {effort}' };
+  const grokScanner = { participant: 'Grok', tool: 'Grok CLI', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: grokScan };
+  const specsOf = (scanner) => collectSeats({ reviewers: [grok, claude], scanner }).get('Grok').probeSpecs.map((p) => [p.mode, p.command, p.model]);
+  // 預設掃描者是別人、或停掃：這一列自己的掃描指令照樣收進來
+  for (const scanner of [claudeScanner, { tool: '無' }]) {
+    assert.deepEqual(specsOf(scanner), [['review', grok.command, 'grok-4.7'], ['scan', grokScan, 'grok-4.7']], `掃描者：${scanner.participant || '停掃'}`);
+    assert.deepEqual(collectSeats({ reviewers: [grok, claude], scanner }).get('Grok').commands, [grok.command, grokScan]);
+  }
+  // 沒填 scanCommand 的列只有複審那一份
+  assert.deepEqual(collectSeats({ reviewers: [claude], scanner: { tool: '無' } }).get('Claude').probeSpecs.map((p) => p.mode), ['review']);
+  // 預設掃描者就是這一列、兩份同指令同模型同推理：點火只跑一次掃描
+  assert.deepEqual(specsOf(grokScanner), [['review', grok.command, 'grok-4.7'], ['scan', grokScan, 'grok-4.7']]);
+  // 兩份不一樣（scanner 那一份換了模型）：兩份都點火
+  assert.deepEqual(specsOf({ ...grokScanner, strongest: 'grok-4.8' }), [['review', grok.command, 'grok-4.7'], ['scan', grokScan, 'grok-4.7'], ['scan', grokScan, 'grok-4.8']]);
 });
 
 test('④ 真的跑一遍指令（空白設定的複本）：設定未填，退 2', () => {

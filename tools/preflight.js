@@ -331,16 +331,26 @@ function collectSeats(settings = {}) {
       model: filled(r.strongest) ? r.strongest : '未填模型',
       effort: filled(r.maxEffort) ? r.maxEffort : '未填推理',
     };
+    const roles = ['複審候選'];
+    const commands = [r.command];
+    const probeSpecs = [revSpec];
+    // 這一列自己的掃描指令（--scanner 指名它時用的那一份）也收進體檢與點火：掃描走隔離執行器（--grok-exec、--agy-exec）而複審不走的列，
+    // 只看複審指令就查不到隔離執行器起的那一支執行檔與憑證（理財 FIN-063）。
+    if (filled(r.scanCommand)) {
+      roles.push('掃描候選');
+      commands.push(r.scanCommand);
+      probeSpecs.push({ ...revSpec, mode: 'scan', command: r.scanCommand });
+    }
     seats.set(r.participant, {
       participant: r.participant,
-      roles: ['複審候選'],
+      roles,
       source: revSpec.source,
       model: revSpec.model,
       effort: revSpec.effort,
-      commands: [r.command],
+      commands,
       probeCommand: r.command,
       probeMode: 'review',
-      probeSpecs: [revSpec],
+      probeSpecs,
     });
   }
   const sc = settings.scanner || {};
@@ -355,8 +365,12 @@ function collectSeats(settings = {}) {
     const existing = seats.get(sc.participant);
     if (existing) {
       existing.roles.push('掃描者');
-      existing.commands.push(sc.command);
-      existing.probeSpecs.push(scanSpec);
+      // 預設掃描者那一列自己的 scanCommand 跟 scanner 這一份同指令、同模型、同推理時，點火不重跑同一份
+      const same = existing.probeSpecs.some((p) => p.mode === 'scan' && p.command === scanSpec.command && p.model === scanSpec.model && p.effort === scanSpec.effort);
+      if (!same) {
+        existing.commands.push(sc.command);
+        existing.probeSpecs.push(scanSpec);
+      }
     } else {
       seats.set(sc.participant, {
         participant: sc.participant,
@@ -1449,4 +1463,4 @@ if (require.main === module) {
   void main();
 }
 
-module.exports = { run, parseArgs, checkOpenChanges, checkSeats, probeSeats, runProbeCommand, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich, USAGE };
+module.exports = { run, parseArgs, checkOpenChanges, collectSeats, checkSeats, probeSeats, runProbeCommand, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich, USAGE };
