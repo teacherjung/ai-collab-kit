@@ -29,7 +29,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
-const { ask, PlatformError } = require('./platform.js');
+const { ask, askAllComments, PlatformError } = require('./platform.js');
 const { read: readSettings } = require('./settings-data.js');
 const { gitEnv } = require('./git-env.js');
 const { parseInstant } = require('./time-point.js');
@@ -302,8 +302,13 @@ const folderRe = (slug, id) => new RegExp(`^review-${slug.replace(/[.*+?^${}()|[
 const scanFolderRe = (slug, id) => new RegExp(`^scan-${slug.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}-${id}$`, 'u');
 
 function askPlatform(platform, settings, op, args) {
-  try { return platform.ask(op, args, { settings }); } catch (e) {
-    if (e instanceof PlatformError || (e && e.name === 'PlatformError')) throw new LaunchError(`問不到平台（${op}：${e.message}）`);
+  return viaPlatform(op, () => platform.ask(op, args, { settings }));
+}
+
+/** 平台錯換成 LaunchError，訊息帶上問的是什麼與平台的原話（一頁一頁問時原話裡有第幾頁）；平台以外的錯照原樣丟（程式寫錯不可以被說成問不到平台）。 */
+function viaPlatform(what, fn) {
+  try { return fn(); } catch (e) {
+    if (e instanceof PlatformError || (e && e.name === 'PlatformError')) throw new LaunchError(`問不到平台（${what}：${e.message}）`);
     throw e;
   }
 }
@@ -385,8 +390,8 @@ function templateProblems(settings) {
   return out;
 }
 
-/** 產生：所有平台與設定的事先問完、核完，才動 git 與磁碟（中途失敗不留半套樹）。 */
-function launch(changeArg, reviewerArg, { settings = readSettings(), platform = { ask }, cwd = process.cwd(), dir: dirArg = os.tmpdir(), template = null, now = () => new Date(), continuation = null } = {}) {
+/** 產生：所有平台與設定的事先問完、核完，才動 git 與磁碟（中途失敗不留半套樹）。sleep：一頁一頁問留言時重問前的等待（考題換成不真的等的）。 */
+function launch(changeArg, reviewerArg, { settings = readSettings(), platform = { ask }, cwd = process.cwd(), dir: dirArg = os.tmpdir(), template = null, now = () => new Date(), continuation = null, sleep } = {}) {
   const dir = realDir(dirArg);
   const { usable } = rolesOf(settings);
   const reviewer = canonicalRole(reviewerArg, usable);
@@ -421,7 +426,8 @@ function launch(changeArg, reviewerArg, { settings = readSettings(), platform = 
   const base = askPlatform(platform, settings, 'branchSha', { branch: change.baseBranch }).sha;
   const comments = askPlatform(platform, settings, 'comments', { change: id });
   const binding = continuation === null ? null : continuationBinding(change, comments, reviewer, continuation, settings);
-  const all = askPlatform(platform, settings, 'allComments', {});
+  // 整個專案的留言經 askAllComments 問：登記了 allCommentsPage 就一頁一頁問、斷線只重問那一頁（理財 FIN-075：一次抓完的話，備審時斷一次線就整支退出）
+  const all = viaPlatform('整個專案的留言', () => askAllComments({ settings, platform, sleep }));
   const rulings = evaluateRulings(all, decider, settings);
   if (rulings.unsure) throw new LaunchError(`相關裁示算不出來（${rulings.unsure}）`);
   // 先 fetch 再算風險：判「快速通道（AI）」要讀本機 git 的主幹與受審版本（F12），沒 fetch 會因為找不到版本而判成不走
