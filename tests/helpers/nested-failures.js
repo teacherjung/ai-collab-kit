@@ -8,13 +8,16 @@
 // 認兩種報告：spec（「✖ failing tests:」那一節：每題一行 ✖ 題名，下面縮排的是錯誤）與 TAP（not ok 後面縮排的 YAML 區塊）。
 // git-env 那一題沒指定格式，node 預設印哪一種跟版本有關，所以兩種都認；都認不出時回空字串，訊息就只有題名行。
 // 呼叫堆疊、位置、耗時這幾行不印：佔行數，又不說紅在哪一句。考題＝tests/nested-failures.test.js（拿這一版 node 真的印出來的兩種報告餵它）。
+// 套件 #148 掃描第 2、3 條踩到的三件，各有考題：環境帶 FORCE_COLOR 時 spec 報告就算接管線也帶色彩碼，先去掉再認；
+// 前面的考題自己也可能頂格印出「✖ failing tests:」，所以錨在最後一個；錯誤訊息裡夾著子行程的 TAP 時，縮排的 not ok 屬於那一題的區塊，讀完整塊再往下找下一題。
 
 const LIMITS = { tests: 5, lines: 8, chars: 300 };
 const NOISE = /^\s*(?:at |---\s*$|\.\.\.\s*$|[{}]\s*$|(?:duration_ms|type|location|failureType|generatedMessage|diff):)/u;
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
 
 function nestedFailureDetails(output, limits = LIMITS) {
-  const lines = String(output ?? '').split('\n');
-  const section = lines.findIndex((l) => /^✖ failing tests:\s*$/u.test(l));
+  const lines = String(output ?? '').replace(ANSI, '').split('\n');
+  const section = lines.findLastIndex((l) => /^✖ failing tests:\s*$/u.test(l));
   const isStart = section >= 0 ? (l) => /^✖ /u.test(l) : (l) => /^\s*not ok \d+/u.test(l);
   const indent = (l) => l.length - l.trimStart().length;
   const blocks = [];
@@ -23,7 +26,8 @@ function nestedFailureDetails(output, limits = LIMITS) {
     const base = indent(lines[i]);
     const kept = [lines[i].trim().slice(0, limits.chars)];
     let skipDeeperThan = -1;   // TAP 的「stack: |-」：比它深的行都是堆疊
-    for (let j = i + 1; j < lines.length; j += 1) {
+    let j = i + 1;
+    for (; j < lines.length; j += 1) {
       const l = lines[j];
       if (l.trim() === '') continue;
       const depth = indent(l);
@@ -35,6 +39,7 @@ function nestedFailureDetails(output, limits = LIMITS) {
       if (kept.length < limits.lines) kept.push(l.trimEnd().slice(0, limits.chars));
     }
     blocks.push(kept.join('\n'));
+    i = j - 1;   // 從結束這一塊的那一行接著找：塊裡縮排的 not ok 不另算一題
   }
   return blocks.join('\n');
 }

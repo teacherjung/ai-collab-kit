@@ -596,14 +596,18 @@ process.exit(1);
     assert.equal(fs.readFileSync(markerPath, 'utf8'), 'front', 'probeSeats 實際執行的必須與 checkSeats 同一支前置 CLI');
 
     // 機器很忙時，合成程式可能來不及在逾時前啟動，子題就造不出要考的情境、紅在跟產品無關的地方。
-    // 所以每個子題開跑前量一次「起一個 node 再結束」要多久，時間窗取原值與它的 9 倍較大者（啟動不到原值九分之一時就是原值）；套件 #147 的代裁允許時間窗依當場量到的啟動時間決定。
+    // 所以開跑前量一次「起一個 node 再結束」要多久，時間窗取原值與它的 9 倍較大者（啟動不到原值九分之一時就是原值）；套件 #147 的代裁允許時間窗依當場量到的啟動時間決定。
+    // (e) 自己量一次；(f)(f-2)(f-3) 共用同一組合成程式（壽命與忙碌時間在 (f) 寫檔時就定了），三題共用同一次量到的值：
+    // 各量各的話，後面的子題量到的時間窗可能長過外層的壽命（外層忙完之後，替內層設的 7000 毫秒期限一到就收掉內層、自己結束），(f-3) 就造不出要考的情境（套件 #148 掃描第 1 條，實測過）。
+    // 共用之後 (f-3) 的時間窗不超過 (f) 的，外層忙到 (f) 的時間窗加 900 毫秒才停，忙的時候它自己的計時器也跑不動，所以內層在逾時前就緒時，(f-3) 逾時那一刻外層還在。
     // 9 倍：(f)(f-3) 的巢狀啟動鏈（殼層→外層 node 載入 review-launch.js→內層 node 寫就緒檔）約是單一 node 的 3 倍（12/13 本機閒時量：鏈 p50 159、單一 node 56 毫秒），再留 3 倍。上限 30 秒。
-    // 各子題先斷言前提（就緒 PID、逾時那一刻的狀態），再斷言產品行為：啟動仍趕不上時先紅在前提那幾句。
-    const scaledTimeoutMs = (baseMs) => {
+    // 各子題先斷言前提（就緒 PID、逾時或取消那一刻該有的狀態；(f-3) 另核走的是逾時那條路），再斷言產品行為：啟動仍趕不上時先紅在前提那幾句。
+    const measureStartupMs = () => {
       const startedAt = Date.now();
       spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' });
-      return Math.min(30000, Math.max(baseMs, 9 * (Date.now() - startedAt)));
+      return Date.now() - startedAt;
     };
+    const scaledTimeoutMs = (baseMs, startupMs = measureStartupMs()) => Math.min(30000, Math.max(baseMs, 9 * startupMs));
     // 給產品的 kill：訊號照樣交給 process.kill，只在第一次送 SIGTERM（逾時那一刻）與第一次送 SIGKILL（寬限結束）時，記下 onTerm／onKill 看到的狀態給前提斷言用。
     // 前提只在看到的狀態跟情境矛盾時紅；產品根本沒送那個訊號時不判，交給後面的產品斷言。
     const watchingKill = (seen, { onTerm, onKill }) => (targetPid, sig) => {
@@ -651,7 +655,8 @@ setTimeout(() => {
     assert.equal(fs.existsSync(timeoutMarker), false, '逾時收尾後子程序群組必須已被終止，不得在函式回傳後繼續寫檔');
 
     // (f) N1（續）：巢狀 runGrokChild（忽略 SIGTERM 的內層 detached 程序群組，且外層監督程序同步忙碌到逾時加寬限之後（原值時 1800ms）、暫時無法回應 SIGTERM）於逾時或取消收尾時必須一併終止內層群組；若無法確認內層清空則標記未完成收尾、保留暫存樹並停止下一座位
-    const fTimeoutMs = scaledTimeoutMs(900);
+    const nestedStartupMs = measureStartupMs();
+    const fTimeoutMs = scaledTimeoutMs(900, nestedStartupMs);
     const nestedTicks = path.join(tmp, 'nested-grok.ticks');
     const nestedPidFile = path.join(tmp, 'nested-grok.pid');
     const nestedBusyFile = path.join(tmp, 'nested-grok.busy');
@@ -735,8 +740,9 @@ setTimeout(() => {
     };
     const prevNestedExitCode = process.exitCode;
     let nestedCancelRes;
+    let busyAtCancel = false;
     // 等內層就緒的上限跟著放大；逾時比它多 5000 毫秒（等待取原值 3000 時就是 8000），讓取消先到。
-    const f2WaitMs = scaledTimeoutMs(3000);
+    const f2WaitMs = scaledTimeoutMs(3000, nestedStartupMs);
     try {
       const nestedCancelPromise = probeSeats(twoSeatNestedSettings, {
         seatFilter: '*',
@@ -750,7 +756,11 @@ setTimeout(() => {
         await new Promise((r) => setTimeout(r, 15));
       }
       assert.equal(fs.existsSync(nestedPidFile), true, '巢狀取消測試的內層程序應已寫出就緒 PID');
-      await new Promise((r) => setTimeout(r, 30));
+      // 取消要在外層同步忙碌期間送到：外層看到內層就緒檔才開始忙、寫出忙碌檔，等到它（上限同上）再送；送出那一刻有沒有在忙，回傳後由前提斷言核對。
+      while (Date.now() < f2WaitUntil && !busyNow()) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      busyAtCancel = busyNow();
       process.emit('SIGINT', 'SIGINT');
       nestedCancelRes = await nestedCancelPromise;
     } finally {
@@ -763,6 +773,7 @@ setTimeout(() => {
     try { process.kill(-cancelNestedPid, 'SIGKILL'); } catch { /* cleanup if needed */ }
     await new Promise((r) => setTimeout(r, 250));
     const cancelTicksAfterWait = countLines(nestedTicks);
+    assert.equal(busyAtCancel, true, '前提：送出取消那一刻外層監督程序在同步忙碌（不成立＝等待上限內外層還沒開始忙，多半是機器太忙）');
     assert.equal(nestedCancelRes.code, 130);
     assert.equal(nestedCancelRes.cancelled, true);
     assert.equal(nestedCancelRes.probes.length, 1, '取消後不得啟動第二座位');
@@ -775,7 +786,7 @@ setTimeout(() => {
     try { fs.unlinkSync(nestedBusyFile); } catch { /* ignore */ }
     try { fs.unlinkSync(nestedTicks); } catch { /* ignore */ }
     try { fs.unlinkSync(nestedSecondSeatMarker); } catch { /* ignore */ }
-    const f3TimeoutMs = scaledTimeoutMs(700);
+    const f3TimeoutMs = scaledTimeoutMs(700, nestedStartupMs);
     let innerSeenRegistered = false;
     const unconfirmedNestedRes = await probeSeats(twoSeatNestedSettings, {
       seatFilter: '*',
@@ -797,6 +808,8 @@ setTimeout(() => {
     try {
       // 前提先斷言：內層沒在收尾探群組前寫出就緒 PID 時，假 kill 沒機會回報它還在，這個子題造不出「無法確認清空」，下面那句會紅成 undefined（12/11 理財推送紅過同一句）。
       assert.equal(innerSeenRegistered, true, '前提：收尾探內層群組時內層已寫出就緒 PID、假 kill 才回報得了它還在（不成立＝內層在逾時前還沒啟動，多半是機器太忙；或收尾沒去探登記的內層群組）');
+      // 另一條路（外層在逾時前自己結束、收尾探到內層還在）的原因字串也含「子程序群組未完成收尾」、cleanupFailed 也是 true，後面幾句分不出來，所以先核路徑（套件 #148 掃描第 1 條）。
+      assert.match(unconfirmedNestedRes.probes[0].reason, /^執行逾時/u, '前提：(f-3) 走的是逾時那條路（不成立＝外層在逾時前就自己結束了，這一題造不出「逾時收尾時內層群組無法確認清空」）');
       assert.equal(unconfirmedNestedRes.cleanupFailed, true, '內層群組無法確認清空時頂層結果應標記 cleanupFailed');
       assert.equal(unconfirmedNestedRes.probes.length, 1, '內層群組無法確認清空時必須立即停止第二座位');
       assert.equal(unconfirmedNestedRes.probes[0].cleanupFailed, true);

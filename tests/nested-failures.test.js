@@ -25,13 +25,30 @@ const FAILING = [
   "for (let i = 1; i <= 6; i += 1) test(`多出來的第 ${i} 題`, () => { assert.fail(`第 ${i} 題的訊息`); });",
 ].join('\n');
 const PASSING = "require('node:test')('都過', () => {});";
+// 前面的考題自己頂格印出跟報告那一節同名的行（套件 #148 掃描第 3 條）。
+const PRINTS_SUMMARY_LINE = [
+  "const test = require('node:test');",
+  "const assert = require('node:assert/strict');",
+  "test('自己印出同名行的那題', () => { console.log('✖ failing tests:'); console.log('✖ 不是報告裡的題'); });",
+  "test('真正紅的那題', () => { assert.equal('a', 'b', '真正的訊息'); });",
+].join('\n');
+// 錯誤訊息裡夾著子行程的 TAP（例如包著另一份考卷跑的考題把子行程輸出接進斷言訊息；套件 #148 掃描第 3 條）。
+const NESTED_TAP_IN_MESSAGE = [
+  "const test = require('node:test');",
+  "const assert = require('node:assert/strict');",
+  "test('訊息裡夾著子行程的 TAP', () => { assert.fail(['子行程輸出：', 'TAP version 13', '    not ok 1 - 子行程裡的題', '1..1'].join('\\n')); });",
+  "test('真正的第二題', () => { assert.equal('a', 'b', '第二題的訊息'); });",
+].join('\n');
 
-function report(reporter, source) {
+function report(reporter, source, extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nested-failures-'));
   try {
     fs.writeFileSync(path.join(dir, 'sample.test.js'), source);
     const env = gitEnv();
     delete env.NODE_TEST_CONTEXT;   // 不拿掉的話子行程的 node --test 不管紅不紅都退 0
+    // 帶不帶色彩碼不跟著跑考題的環境走：沒指定就不帶，考色彩碼的那題自己指定 FORCE_COLOR。
+    for (const k of ['FORCE_COLOR', 'NO_COLOR', 'NODE_DISABLE_COLORS']) delete env[k];
+    Object.assign(env, extraEnv);
     return spawnSync(process.execPath, ['--test', `--test-reporter=${reporter}`, 'sample.test.js'], { cwd: dir, env, encoding: 'utf8' });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -75,5 +92,35 @@ for (const reporter of ['spec', 'tap']) {
     assert.equal(r.status, 0, `前提：樣本考卷全綠（${r.stdout}${r.stderr}）`);
     assert.equal(nestedFailureDetails(r.stdout), '');
     assert.equal(nestedFailureNote(r.stdout), '');
+  });
+}
+
+// 環境帶 FORCE_COLOR 時，spec 報告就算接管線也帶色彩碼（套件 #148 掃描第 2 條）。
+test('巢狀失敗訊息（spec 報告、環境帶 FORCE_COLOR）：去掉色彩碼後照樣抓得到，印出來的也不帶色彩碼', () => {
+  const r = report('spec', FAILING, { FORCE_COLOR: '1' });
+  assert.match(r.stdout, /\u001b\[/u, '前提：這一版 node 在 FORCE_COLOR=1 時，spec 報告接管線也帶色彩碼');
+  const details = nestedFailureDetails(r.stdout);
+  assert.match(details, /合成訊息：群組狀態/u);
+  assert.match(details, /合成的錯/u);
+  assert.equal(blocks(details).length, LIMITS.tests, '紅題比上限多：只印上限那麼多題');
+  assert.doesNotMatch(details, /\u001b/u, '印出來的不帶色彩碼');
+});
+
+test('巢狀失敗訊息（spec 報告）：考題自己頂格印出「✖ failing tests:」時，只認報告最後那一節', () => {
+  const r = report('spec', PRINTS_SUMMARY_LINE);
+  assert.ok((r.stdout.match(/^✖ failing tests:[ \t]*$/gmu) || []).length >= 2, `前提：考題自己印的那一行頂格出現在報告裡：\n${r.stdout}`);
+  const got = blocks(nestedFailureDetails(r.stdout));
+  assert.equal(got.length, 1, `只有一題紅：\n${got.map((b) => b.join('\n')).join('\n')}`);
+  assert.match(got[0][0], /真正紅的那題/u);
+  assert.match(got[0].join('\n'), /真正的訊息/u);
+});
+
+for (const reporter of ['spec', 'tap']) {
+  test(`巢狀失敗訊息（${reporter} 報告）：錯誤訊息裡夾著子行程的 TAP 時，裡面縮排的 not ok 不另算一題`, () => {
+    const r = report(reporter, NESTED_TAP_IN_MESSAGE);
+    assert.match(r.stdout, /^\s+not ok 1 - 子行程裡的題/mu, `前提：子行程那一行縮排出現在報告裡：\n${r.stdout}`);
+    const got = blocks(nestedFailureDetails(r.stdout));
+    const names = got.map((b) => (/訊息裡夾著子行程的 TAP|真正的第二題/u.exec(b[0]) || [b[0]])[0]);
+    assert.deepEqual(names, ['訊息裡夾著子行程的 TAP', '真正的第二題']);
   });
 }
