@@ -12,6 +12,8 @@
 //     (1) 退 1、stdout 與輸出檔皆空、且 stderr 與真 Node 入口缺檔簽章逐字相同的程序（偽造或逐字轉送）分不出來；
 //     (2) 被掃描的非純數字自由欄位只擋已列入 RECOGNIZED_PROBE_FAILURE_RULES 的字樣；
 //     (3) 目標路徑文字不參與真失敗規則掃描，只驗位置位於封存樹根內與磁碟不存在。
+//   ⑧收尾時 kill 回 EPERM 只算這一刻不明（runProbeCommand；套件 #147 的 Fable 代裁）：期限內再探到 ESRCH 才收、到期限仍 EPERM 拒收、
+//     EPERM 以外的錯誤不等滿期限就拒收、送訊號回 EPERM 不當場記失敗；探到 EPERM 的那一組不送訊號，同時另一組活著的照送。
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -20,7 +22,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { gitEnv } = require('../tools/git-env.js');
-const { collectSeats, run, parseArgs, checkOpenChanges, checkSeats, probeSeats, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich } = require('../tools/preflight.js');
+const { collectSeats, run, parseArgs, checkOpenChanges, checkSeats, probeSeats, runProbeCommand, summarizeProbeFailure, extractCommandSpec, detectMissingScratchTreeModule, defaultWhich } = require('../tools/preflight.js');
 const { runInCopy, unfilled } = require('./helpers/kit-copy.js');
 
 test('① parseArgs 與 extractCommandSpec：合法參數與壞參數分類', async () => {
@@ -837,6 +839,9 @@ setTimeout(() => {
     assert.equal(nestedCancelRes.cancelled, true);
     assert.equal(nestedCancelRes.probes.length, 1, '取消後不得啟動第二座位');
     assert.equal(fs.existsSync(nestedSecondSeatMarker), false, '取消後第二座位不得被執行');
+    // 先核產品自己的回報：下一句紅的時候分得出是產品回報收尾沒確認清空，還是回報清空了、行程卻還在（套件 #147 的 Fable 代裁）
+    assert.match(nestedCancelRes.probes[0].reason, /^執行已取消/u, '前提：(f-2) 那一次點火的原因是取消');
+    assert.doesNotMatch(nestedCancelRes.probes[0].reason, /子程序群組未完成收尾/u, '產品自己回報取消那一次收尾沒確認清空（不是行程還在、卻回報清空）');
     assert.equal(cancelNestedAlive, false, '外層監督程序忙碌期間取消回傳時，內層 runGrokChild 程序必須已終止');
     assert.equal(cancelTicksAfterWait, cancelTicksAtReturn, '取消回傳後內層程序不得再新增標記');
 
@@ -1251,6 +1256,8 @@ setTimeout(() => {
     const pipeHolderPid = Number(fs.readFileSync(pipeHolderPidFile, 'utf8'));
     let pipeHolderAlive = false;
     try { process.kill(pipeHolderPid, 0); pipeHolderAlive = true; } catch { /* expected ESRCH */ }
+    // 先核產品自己的回報（同 (f-2) 那一句的理由）
+    assert.doesNotMatch(openPipeRes.probes[0].reason, /子程序群組未完成收尾/u, `產品自己回報收尾沒確認清空（cleanupFailed＝${openPipeRes.probes[0].cleanupFailed}）`);
     assert.equal(pipeHolderAlive, false, '持有管線的後代程序於回傳時必須已終止');
     const pipeTicksBefore = countLines(pipeHolderTicks);
     await new Promise((r) => setTimeout(r, 200));
@@ -2618,5 +2625,124 @@ test('只做掃描的座位：預設掃描者那一份只差來源字串時兩�
     assert.equal(padded.res.probes[0].ok, false, padded.res.lines.join('\n'));
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('⑧ 收尾時 kill 回 EPERM 只算這一刻不明（runProbeCommand；套件 #147 的 Fable 代裁）：期限內再探到 ESRCH 才收、到期限仍 EPERM 拒收、EPERM 以外的錯誤不等滿期限就拒收；探到 EPERM 的那一組不送訊號，另一組活著的照送', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-eperm-'));
+  const fail = (code) => Object.assign(new Error('synthetic'), { code });
+  const real = (target, signal) => process.kill(target, signal);
+  const run = async (cmd, cleanupMs, fake) => {
+    let shPid = null;
+    const events = [];
+    const started = Date.now();
+    const result = await runProbeCommand(cmd, {
+      cwd: tmp, env: gitEnv(), timeoutMs: 10000, graceMs: 80, cleanupMs,
+      spawnImpl: (...args) => { const child = spawn(...args); shPid = child.pid; return child; },
+      kill: (target, signal) => {
+        const who = target === -shPid ? 'sh' : 'other';
+        try {
+          const value = fake(target, signal, shPid);
+          events.push(`${who}:${signal}:ok`);
+          return value;
+        } catch (err) {
+          events.push(`${who}:${signal}:${err && err.code}`);
+          throw err;
+        }
+      },
+    });
+    const sh = events.filter((e) => e.startsWith('sh:'));
+    return { result, events, sh, elapsed: Date.now() - started, evidence: `${events.join(' ')}｜error=${result.error && result.error.code}、cleanupFailed=${result.cleanupFailed}` };
+  };
+  const sleeperOf = (res) => Number(String(res.result.stdout).trim());
+  // 收尾用：pid 讀不到時 Number('') 是 0，process.kill(0 或 -0) 會打到跑考題的這一組，所以不是大於 1 的整數就不送
+  const reap = (target, group) => {
+    if (!Number.isSafeInteger(target) || target <= 1) return;
+    try { process.kill(group ? -target : target, 'SIGKILL'); } catch { /* 已經不在 */ }
+  };
+  try {
+    // ① 前 25 次探測回 EPERM，之後照真的探（sh 已結束、回收後是 ESRCH）：要收；EPERM 那幾輪一個訊號都不送。
+    // 25 次是為了讓「一探到 EPERM 就定案」的判法一定紅：那種判法只在等管線關閉時重探，管線一關就只再探一次
+    let probes = 0;
+    const a = await run('true', 5000, (target, signal, shPid) => {
+      if (signal === 0 && target === -shPid && probes++ < 25) throw fail('EPERM');
+      return real(target, signal);
+    });
+    assert.deepEqual(a.sh.slice(0, 26), [...Array(25).fill('sh:0:EPERM'), 'sh:0:ESRCH'], a.evidence);
+    assert.ok(a.sh.every((e) => e.startsWith('sh:0:')), `不明那幾輪不送訊號：${a.evidence}`);
+    assert.equal(a.sh.at(-1), 'sh:0:ESRCH', a.evidence);
+    assert.equal(a.result.error, null, a.evidence);
+    assert.equal(a.result.cleanupFailed, false, a.evidence);
+    assert.equal(a.result.groupEmpty, true, a.evidence);
+
+    // ② 前 100 次探測都回 EPERM（每次至少隔 20 毫秒，收尾期限 300 毫秒內到不了第 100 次）：等到收尾期限才拒收；
+    // 期間不只探一次，一個訊號都不送。期限被拿掉時會探到第 101 次、照真的探到 ESRCH 而收下，這一題轉紅
+    let stuck = 0;
+    const b = await run('true', 300, (target, signal, shPid) => {
+      if (signal === 0 && target === -shPid && stuck++ < 100) throw fail('EPERM');
+      return real(target, signal);
+    });
+    assert.ok(b.sh.length >= 3, `期限內要再探：${b.evidence}`);
+    assert.ok(b.sh.every((e) => e === 'sh:0:EPERM'), b.evidence);
+    assert.equal(b.result.error && b.result.error.code, 'ECLEANUP', b.evidence);
+    assert.equal(b.result.cleanupFailed, true, b.evidence);
+    assert.equal(b.result.groupEmpty, false, b.evidence);
+
+    // ③ 探測丟 EPERM 以外的錯誤：照舊拒收，不為它等滿收尾期限。等管線關閉時每 20 毫秒重探、最後再探一次是原本就有的，
+    // 所以這一題核「不等滿期限」，不核只探一次（只探一次那一句在 tests/review-launch.test.js 的 runGrokChild 那一題）
+    const c = await run('true', 8000, (target, signal, shPid) => {
+      if (signal === 0 && target === -shPid) throw fail('EINVAL');
+      return real(target, signal);
+    });
+    assert.ok(c.sh.length >= 1 && c.sh.every((e) => e === 'sh:0:EINVAL'), c.evidence);
+    assert.equal(c.result.error && c.result.error.code, 'ECLEANUP', c.evidence);
+    assert.equal(c.result.cleanupFailed, true, c.evidence);
+    assert.ok(c.elapsed < 8000, `不可等滿收尾期限（實際 ${c.elapsed}ms）：${c.evidence}`);
+
+    // ④ 送 SIGTERM 回 EPERM（這裡真的把群組殺掉再丟 EPERM）：不當場記失敗，之後探到 ESRCH 就收
+    const d = await run('sleep 30 >/dev/null 2>&1 & echo $!', 2000, (target, signal, shPid) => {
+      if (signal === 'SIGTERM' && target === -shPid) { real(target, 'SIGKILL'); throw fail('EPERM'); }
+      return real(target, signal);
+    });
+    try {
+      assert.ok(d.sh.includes('sh:SIGTERM:EPERM'), d.evidence);
+      assert.equal(d.sh.at(-1), 'sh:0:ESRCH', d.evidence);
+      assert.equal(d.result.error, null, d.evidence);
+      assert.equal(d.result.cleanupFailed, false, d.evidence);
+      assert.throws(() => process.kill(sleeperOf(d), 0), { code: 'ESRCH' });
+    } finally {
+      reap(sleeperOf(d), false);
+    }
+
+    // ⑤ 兩組：sh 那一組先回 EPERM 三次，另一組（自己開群組、登記在追蹤檔）活著：活著那組在 sh 還不明時就收到 SIGTERM
+    const script = path.join(tmp, 'other-group.cjs');
+    fs.writeFileSync(script, [
+      "const fs = require('node:fs');",
+      "const { spawn } = require('node:child_process');",
+      "const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });",
+      'g.unref();',
+      "g.once('spawn', () => {",
+      '  fs.appendFileSync(process.env.ACK_PROBE_PGID_FILE, `pid:${g.pid}\\n`);',
+      '  process.stdout.write(String(g.pid), () => process.exit(0));',
+      '});',
+    ].join('\n'));
+    let shProbes = 0;
+    const e = await run(`"${process.execPath}" "${script}"`, 3000, (target, signal, shPid) => {
+      if (signal === 0 && target === -shPid && shProbes++ < 3) throw fail('EPERM');
+      return real(target, signal);
+    });
+    try {
+      const firstSettled = e.events.findIndex((x) => x.startsWith('sh:0:') && x !== 'sh:0:EPERM');
+      const term = e.events.indexOf('other:SIGTERM:ok');
+      assert.ok(term >= 0 && firstSettled >= 0 && term < firstSettled, `sh 還不明時活著那組就要收到 SIGTERM：${e.evidence}`);
+      assert.ok(e.sh.every((x) => x.startsWith('sh:0:')), `不明的那一組不送訊號：${e.evidence}`);
+      assert.equal(e.result.error, null, e.evidence);
+      assert.equal(e.result.cleanupFailed, false, e.evidence);
+      assert.throws(() => process.kill(sleeperOf(e), 0), { code: 'ESRCH' });
+    } finally {
+      reap(sleeperOf(e), true);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

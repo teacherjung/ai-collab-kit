@@ -2838,7 +2838,9 @@ test('Grok 有界子程序診斷分離觸發與清理且不留合成機密', asy
   assert.equal(missing.diagnostic.childExitCode, null);
   assert.equal(JSON.stringify(missing.diagnostic).includes(secret), false);
   // 子程序要在收尾期限內自己結束（啟動後 250 毫秒）才造得出「管線已關、群組狀態不明」；收尾 500 毫秒等於要它在約 300 毫秒內啟動完，
-  // 機器忙時可能趕不上（套件 #147 的代裁：這一段只動時間窗）。收尾期限是上限、不是固定等這麼久：子程序一結束這一題就往下走（12/13 本機閒時量：改前後都約 430〜450 毫秒）。
+  // 機器忙時可能趕不上（套件 #147 的代裁：這一段只動時間窗）。這裡的假 kill 探群組一律回 EPERM，EPERM 只算這一刻不明、收尾期限內照間隔再探
+  // （題名「kill 回 EPERM 只算這一刻不明」那一題），所以這一段要等到收尾期限才拒收。這個代價是套件 #147 的 Fable 代裁預期的，
+  // 那則也寫了不要為了省時間把期限縮回窄時間窗：期限越短，機器忙時越容易紅在子程序結束碼那一句。
   const combined = await runGrokChild(process.execPath, ['-e', 'setTimeout(()=>process.exit(0),250)'], { env: gitEnv() }, {
     wallMs: 50, cleanupMs: 5000,
     kill(pid, signal) { if (signal === 0) throw Object.assign(new Error(secret), { code: 'EPERM' }); return process.kill(pid, signal); },
@@ -2935,6 +2937,89 @@ test('Grok 有界子程序收持管線後代且不碰另一群組，未知狀態
   } finally {
     await stopOtherGroup(other.pid, otherClosed);
   }
+});
+
+test('Grok 有界子程序收尾時 kill 回 EPERM 只算這一刻不明：期限內再探到 ESRCH 才收，到期限仍 EPERM、或遇到 EPERM 以外的錯誤拒收（套件 #147 的 Fable 代裁）', async () => {
+  const { runGrokChild } = require('../tools/review-launch');
+  const { gitEnv } = require('../tools/git-env');
+  const fail = code => Object.assign(new Error('synthetic'), { code });
+  const real = (target, signal) => process.kill(target, signal);
+  // 子程序留一個同群組、不持管線的後代就結束：收尾開始時群組還活著，要送訊號
+  const leaveGrandchild = `const {spawn}=require('node:child_process');
+    const g=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
+    g.once('spawn',()=>{process.stdout.write(String(g.pid),()=>process.exit(0));});`;
+  const run = async (source, cleanupMs, fake) => {
+    let pid;
+    const events = [];
+    const result = await runGrokChild(process.execPath, ['-e', source], { env: gitEnv() }, {
+      wallMs: 5000, cleanupMs,
+      spawnChild(...args) { const child = spawn(...args); pid = child.pid; return child; },
+      kill: observeCleanupKill(events, () => pid, (target, signal) => fake(target, signal, pid)),
+    });
+    const own = events.filter(event => event.ownGroup).map(event => `${event.signal}:${event.outcome}`);
+    return { result, own, evidence: `${own.join(' ')}｜${cleanupFailureEvidence(result, events)}` };
+  };
+
+  // ① 探到 EPERM 三次後照真的探（子程序已結束、回收後是 ESRCH）：要收；EPERM 那幾輪一個訊號都不送
+  let probes = 0;
+  const a = await run('process.stdout.write("ok")', 2000, (target, signal, pid) => {
+    if (signal === 0 && target === -pid && probes++ < 3) throw fail('EPERM');
+    return real(target, signal);
+  });
+  assert.deepEqual(a.own, ['0:EPERM', '0:EPERM', '0:EPERM', '0:ESRCH'], a.evidence);
+  assert.equal(a.result.status, 0, a.evidence);
+  assert.equal(a.result.groupEmpty, true, a.evidence);
+  assert.equal(a.result.diagnostic.cleanupFailed, false, a.evidence);
+  assert.equal(a.result.diagnostic.groupState, 'empty', a.evidence);
+
+  // ② 前 100 次探測都回 EPERM（每次至少隔 20 毫秒，收尾期限 300 毫秒內到不了第 100 次）：等到收尾期限才拒收；
+  // 期間不只探一次，一個訊號都不送。期限被拿掉時會探到第 101 次、照真的探到 ESRCH 而收下，這一題轉紅
+  let stuck = 0;
+  const b = await run('process.stdout.write("ok")', 300, (target, signal, pid) => {
+    if (signal === 0 && target === -pid && stuck++ < 100) throw fail('EPERM');
+    return real(target, signal);
+  });
+  assert.ok(b.own.length >= 2, `期限內要再探：${b.evidence}`);
+  assert.ok(b.own.every(event => event === '0:EPERM'), b.evidence);
+  assert.equal(b.result.status, 2, b.evidence);
+  assert.equal(b.result.groupEmpty, false, b.evidence);
+  assert.equal(b.result.diagnostic.cleanupFailed, true, b.evidence);
+  assert.equal(b.result.diagnostic.groupState, 'unknown', b.evidence);
+  assert.throws(() => process.kill(-b.result.pid, 0), { code: 'ESRCH' });
+
+  // ③ 探測丟 EPERM 以外的錯誤：當場拒收、只探一次（收尾期限給長也不等）
+  const c = await run('process.stdout.write("ok")', 5000, (target, signal, pid) => {
+    if (signal === 0 && target === -pid) throw fail('EINVAL');
+    return real(target, signal);
+  });
+  assert.deepEqual(c.own, ['0:EINVAL'], c.evidence);
+  assert.equal(c.result.status, 2, c.evidence);
+  assert.equal(c.result.diagnostic.cleanupFailed, true, c.evidence);
+  assert.equal(c.result.diagnostic.groupState, 'unknown', c.evidence);
+
+  // ④ 送 SIGTERM 回 EPERM（最後一個活的成員剛好在中間死了，這裡真的把群組殺掉再丟 EPERM）：不當場記失敗，之後探到 ESRCH 就收
+  const d = await run(leaveGrandchild, 2000, (target, signal, pid) => {
+    if (signal === 'SIGTERM' && target === -pid) { real(target, 'SIGKILL'); throw fail('EPERM'); }
+    return real(target, signal);
+  });
+  assert.deepEqual(d.own.slice(0, 2), ['0:ok', 'SIGTERM:EPERM'], d.evidence);
+  assert.equal(d.own.at(-1), '0:ESRCH', d.evidence);
+  assert.equal(d.result.status, 0, d.evidence);
+  assert.equal(d.result.groupEmpty, true, d.evidence);
+  assert.equal(d.result.diagnostic.cleanupFailed, false, d.evidence);
+  assert.throws(() => process.kill(Number(d.result.stdout), 0), { code: 'ESRCH' });
+
+  // ⑤ 先探到 EPERM、之後探到活著：EPERM 那兩輪不送，探到活著才照原規則送 SIGTERM
+  let early = 0;
+  const e = await run(leaveGrandchild, 2000, (target, signal, pid) => {
+    if (signal === 0 && target === -pid && early++ < 2) throw fail('EPERM');
+    return real(target, signal);
+  });
+  assert.deepEqual(e.own.slice(0, 4), ['0:EPERM', '0:EPERM', '0:ok', 'SIGTERM:ok'], e.evidence);
+  assert.equal(e.own.at(-1), '0:ESRCH', e.evidence);
+  assert.equal(e.result.status, 0, e.evidence);
+  assert.equal(e.result.diagnostic.cleanupFailed, false, e.evidence);
+  assert.throws(() => process.kill(Number(e.result.stdout), 0), { code: 'ESRCH' });
 });
 
 function cleanupExecFixture() {
