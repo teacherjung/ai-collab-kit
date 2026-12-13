@@ -3707,30 +3707,48 @@ async function runGrokChild(command, args, options, deps = {}) {
   child.stdout?.on('data', data => { stdout += data; });
   child.stderr?.on('data', data => { stderr += data; });
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // 群組只剩還沒被回收的殭屍時，macOS 的探測與送訊號都回 EPERM、回收後才回 ESRCH（套件待辦「Grok 有界子程序」12/12 的量測）。
+  // 所以 EPERM 只代表「這一刻不明」：收尾期限內照原間隔再探，期限內最後一次探到 ESRCH 才算清空；
+  // EPERM 以外的錯誤照舊當場定案（套件 #147 的 Fable 代裁）。診斷照白名單，eperm 記成 unknown。
   function groupState() {
     if (!trustedPid) return 'unknown';
     try { kill(-pid, 0); return 'alive'; }
-    catch (error) { return error.code === 'ESRCH' ? 'empty' : 'unknown'; }
+    catch (error) {
+      if (error.code === 'ESRCH') return 'empty';
+      return error.code === 'EPERM' ? 'eperm' : 'unknown';
+    }
   }
+  // sent＝送到或群組已經不在（ESRCH）；eperm＝這一刻不明、下一輪再探；failed＝其他錯誤，當場記失敗
   function signalGroup(signal) {
-    try { kill(-pid, signal); return true; }
-    catch (error) { return error.code === 'ESRCH'; }
+    try { kill(-pid, signal); return 'sent'; }
+    catch (error) {
+      if (error.code === 'ESRCH') return 'sent';
+      return error.code === 'EPERM' ? 'eperm' : 'failed';
+    }
   }
   async function finish(status) {
     if (finishing) return;
     finishing = true;
     const cleanupDeadline = Date.now() + cleanupMs;
-    let state = groupState();
-    if (state === 'alive' && !signalGroup('SIGTERM')) { invalid = true; cleanupFailed = true; }
-    const forceAt = Date.now() + Math.min(250, cleanupMs / 2);
+    const graceMs = Math.min(250, cleanupMs / 2);
+    let forceAt = null;
     let forced = false;
-    while (state === 'alive' && Date.now() < cleanupDeadline) {
-      if (!forced && Date.now() >= forceAt) {
-        forced = true;
-        if (!signalGroup('SIGKILL')) { invalid = true; cleanupFailed = true; }
-      }
+    let state = groupState();
+    // 只在這一輪探到活著時送：還沒送過 SIGTERM 先送，過了寬限送一次 SIGKILL；探到 EPERM 的那一輪不送、只等下一輪
+    const signalIfAlive = () => {
+      if (state !== 'alive') return;
+      let sent;
+      if (forceAt === null) { forceAt = Date.now() + graceMs; sent = signalGroup('SIGTERM'); }
+      else if (!forced && Date.now() >= forceAt) { forced = true; sent = signalGroup('SIGKILL'); }
+      else return;
+      if (sent === 'failed') { invalid = true; cleanupFailed = true; }
+      else if (sent === 'eperm') state = 'eperm';
+    };
+    signalIfAlive();
+    while ((state === 'alive' || state === 'eperm') && Date.now() < cleanupDeadline) {
       await delay(20);
       state = groupState();
+      signalIfAlive();
     }
     while (!closed && Date.now() < cleanupDeadline) await delay(20);
     const groupEmpty = state === 'empty';
