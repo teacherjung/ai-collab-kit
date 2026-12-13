@@ -11,12 +11,13 @@
 // 套件 #148 掃描第 2、3 條踩到的三件，各有考題：環境帶 FORCE_COLOR 時 spec 報告就算接管線也帶色彩碼，先去掉再認；
 // 前面的考題自己也可能頂格印出「✖ failing tests:」，所以錨在最後一個；錯誤訊息裡夾著子行程的 TAP 時，縮排的 not ok 屬於那一題的區塊，讀完整塊再往下找下一題。
 
+const { stripVTControlCharacters } = require('node:util');
+
 const LIMITS = { tests: 5, lines: 8, chars: 300 };
 const NOISE = /^\s*(?:at |---\s*$|\.\.\.\s*$|[{}]\s*$|(?:duration_ms|type|location|failureType|generatedMessage|diff):)/u;
-const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
 
 function nestedFailureDetails(output, limits = LIMITS) {
-  const lines = String(output ?? '').replace(ANSI, '').split('\n');
+  const lines = stripVTControlCharacters(String(output ?? '')).split('\n');
   const section = lines.findLastIndex((l) => /^✖ failing tests:\s*$/u.test(l));
   const isStart = section >= 0 ? (l) => /^✖ /u.test(l) : (l) => /^\s*not ok \d+/u.test(l);
   const indent = (l) => l.length - l.trimStart().length;

@@ -491,7 +491,7 @@ function launch(changeArg, reviewerArg, { settings = readSettings(), platform = 
   };
   // 「相依」那一格要開樹、linkNodeModules 做完才知道（套件 #151 r1 R1）：開樹前先用暫填值核一次範本與其他格，開樹後重填
   fill(tpl, values);
-  let prompt = null;
+  let prompt;
   if (fs.existsSync(folder)) throw new LaunchError(`${folder} 已經在了：上一次的樹還沒收（先跑 --close ${id}），或這一輪已經送過`);
 
   const record = { change: id, reviewer, round, head, base, root, tree, mutation, promptFile, outFile, startedAt: now().toISOString() };

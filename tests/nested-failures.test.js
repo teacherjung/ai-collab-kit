@@ -98,12 +98,12 @@ for (const reporter of ['spec', 'tap']) {
 // 環境帶 FORCE_COLOR 時，spec 報告就算接管線也帶色彩碼（套件 #148 掃描第 2 條）。
 test('巢狀失敗訊息（spec 報告、環境帶 FORCE_COLOR）：去掉色彩碼後照樣抓得到，印出來的也不帶色彩碼', () => {
   const r = report('spec', FAILING, { FORCE_COLOR: '1' });
-  assert.match(r.stdout, /\u001b\[/u, '前提：這一版 node 在 FORCE_COLOR=1 時，spec 報告接管線也帶色彩碼');
+  assert.ok(r.stdout.includes('\u001b['), '前提：這一版 node 在 FORCE_COLOR=1 時，spec 報告接管線也帶色彩碼');
   const details = nestedFailureDetails(r.stdout);
   assert.match(details, /合成訊息：群組狀態/u);
   assert.match(details, /合成的錯/u);
   assert.equal(blocks(details).length, LIMITS.tests, '紅題比上限多：只印上限那麼多題');
-  assert.doesNotMatch(details, /\u001b/u, '印出來的不帶色彩碼');
+  assert.ok(!details.includes('\u001b'), '印出來的不帶色彩碼');
 });
 
 test('巢狀失敗訊息（spec 報告）：考題自己頂格印出「✖ failing tests:」時，只認報告最後那一節', () => {
