@@ -29,7 +29,8 @@
 //   ⑮「相依」一格（理財 FIN-067）：照開樹時實際做的寫。受審版本（掃描時是要掃的版本）開出來的樹裡已經有 node_modules＝沿用、
 //     寫「沒有複製」（送審與掃描、發射端有沒有相依都實跑，並核樹裡載到的是受審版本自己那一份；套件 #151 r1 R1）；
 //     從發射端複製時比兩邊的 package-lock.json，寫出相同、不同（只差排版也算）、哪一邊沒有、不是一般檔案（發射端的鎖檔是連結就不跟過去讀）、
-//     沒有可複製的相依；從別棵樹發射時比的是主工作樹那一份；一棵沿用、一棵複製＝不產生；找來源出錯＝送審退 2、開到一半的樹收回去；
+//     沒有可複製的相依；從別棵樹發射時比的是主工作樹那一份；有的樹沿用、有的複製或沒有相依＝不產生（成功的 post-checkout 掛鉤
+//     只替其中一棵裝，兩個方向都核）；找來源出錯＝送審退 2、開到一半的樹收回去；
 //     送審與掃描提示都填進那一格（②、⑫ 各核沒有相依時那一句）。
 // ⚠️ 守不到的：印出來之後有沒有照用、複審者實際用的模型與推理；樣板本身寫得對不對（只驗記號）；平台給的事實是不是真的；
 //    假平台的基底分支名只有一個：工具若把那個名字寫死、不讀平台回的基底欄位，分不出來（#101 掃描 1-2）。
@@ -6598,7 +6599,7 @@ test('⑮「相依」一格（理財 FIN-067）：照開樹時實際做的寫—
   const cannot = (who, why) => `複製自發射端這棵樹的 node_modules；${who}${why}，比不了是不是同一份相依`;
   const KEPT = '沒有複製：受審版本開出來的樹裡已經有 node_modules，沿用它（是不是照受審版本的鎖檔裝的不驗）';
   // describeDeps 照 linkNodeModules 的回傳寫；複製的情形用正式的 findNodeModulesSource 找來源（送審的兩棵樹都複製）
-  const linkedAt = (dir) => { const source = findNodeModulesSource(dir); return { kept: 0, copied: source ? 2 : 0, source }; };
+  const linkedAt = (dir) => { const source = findNodeModulesSource(dir); return { trees: 2, kept: 0, copied: source ? 2 : 0, source }; };
 
   // 提交順序：沒有鎖檔、鎖檔是連結、V1、V2；工作樹（發射端）停在 V2
   const r = lockRepo([null, { link: 'elsewhere.json' }, V1, V2]);
@@ -6611,11 +6612,16 @@ test('⑮「相依」一格（理財 FIN-067）：照開樹時實際做的寫—
     assert.equal(describeDeps(r.dir, noLock, '受審版本', linkedAt(r.dir)), cannot('受審版本', '沒有 package-lock.json'));
     assert.equal(describeDeps(r.dir, linkLock, '受審版本', linkedAt(r.dir)), cannot('受審版本', '的 package-lock.json 不是一般檔案'));
 
-    // 樹裡開出來就有 node_modules＝沿用、不比鎖檔（v1 的鎖檔跟發射端不同也一樣）；一棵沿用一棵複製＝不產生
-    assert.equal(describeDeps(r.dir, v1, '受審版本', { kept: 2, copied: 0, source: findNodeModulesSource(r.dir) }), KEPT);
-    assert.equal(describeDeps(r.dir, v1, '要掃的版本', { kept: 1, copied: 0, source: null }), KEPT.replaceAll('受審版本', '要掃的版本'));
-    assert.throws(() => describeDeps(r.dir, v2, '受審版本', { kept: 1, copied: 1, source: findNodeModulesSource(r.dir) }),
-      /受審版本開出來的樹相依不一致（沿用樹裡既有的 1 棵、從發射端複製的 1 棵）/u);
+    // 樹裡開出來就有 node_modules＝沿用、不比鎖檔（v1 的鎖檔跟發射端不同也一樣）；有的沿用、有的複製或沒有相依＝不產生
+    assert.equal(describeDeps(r.dir, v1, '受審版本', { trees: 2, kept: 2, copied: 0, source: findNodeModulesSource(r.dir) }), KEPT);
+    assert.equal(describeDeps(r.dir, v1, '要掃的版本', { trees: 1, kept: 1, copied: 0, source: null }), KEPT.replaceAll('受審版本', '要掃的版本'));
+    assert.throws(() => describeDeps(r.dir, v2, '受審版本', { trees: 2, kept: 1, copied: 1, source: findNodeModulesSource(r.dir) }),
+      /受審版本開出來的樹相依不一致（沿用樹裡既有的 1 棵、從發射端複製的 1 棵、沒有相依的 0 棵）/u);
+    assert.throws(() => describeDeps(r.dir, v2, '受審版本', { trees: 2, kept: 1, copied: 0, source: null }),
+      /受審版本開出來的樹相依不一致（沿用樹裡既有的 1 棵、從發射端複製的 0 棵、沒有相依的 1 棵）/u);
+    // 有可複製的來源卻一棵都沒複製、也沒沿用：linkNodeModules 不會這樣回，回了就是它壞了，照樣不產生
+    assert.throws(() => describeDeps(r.dir, v2, '受審版本', { trees: 2, kept: 0, copied: 0, source: findNodeModulesSource(r.dir) }),
+      /受審版本開出來的樹相依不一致（沿用樹裡既有的 0 棵、從發射端複製的 0 棵、沒有相依的 2 棵）/u);
 
     // 從另一棵樹發射：那棵樹沒有 node_modules，複製的是主工作樹那一份，比的也是主工作樹的鎖檔（不是發射那棵樹自己的 V1）
     sh(r.dir, 'worktree', 'add', '-q', '--detach', wt, v1);
@@ -6720,6 +6726,50 @@ test('⑮「相依」一格（理財 FIN-067）：照開樹時實際做的寫—
       assert.match(fs.readFileSync(depFile(ok.record.tree), 'utf8'), /REVIEWED_NEW/u, `${when}：掃描樹裡載到的是要掃的版本自己那一份`);
     } finally {
       spawnSync('git', ['worktree', 'prune'], { cwd: r3, env: gitEnv() });
+    }
+  }
+
+  // 成功的 post-checkout 掛鉤只替其中一棵樹裝相依（套件 #151 r2 R1 續）：沒沿用的那一棵是複製來的或根本沒有，
+  // 提示只有一格寫不出實話——送審退 2、說出各幾棵，開到一半的樹收回去。兩個方向、發射端有沒有相依都核
+  const r4 = tmp('review-launch-deps-hook-');
+  sh(r4, 'init', '-q', '-b', 'main');
+  sh(r4, 'config', 'maintenance.auto', 'false');
+  sh(r4, 'config', 'gc.auto', '0');
+  fs.writeFileSync(path.join(r4, '.gitignore'), 'node_modules\n');
+  fs.writeFileSync(path.join(r4, 'a.txt'), 'base\n');
+  sh(r4, 'add', '-A'); sh(r4, 'commit', '-q', '-m', 'base');
+  const base4 = sh(r4, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(r4, 'a.txt'), 'head\n');
+  sh(r4, 'add', '-A'); sh(r4, 'commit', '-q', '-m', 'head');
+  const head4 = sh(r4, 'rev-parse', 'HEAD');
+  const hookFile = path.join(r4, '.git', 'hooks', 'post-checkout');
+  for (const only of ['tree', 'mutation']) {
+    const other = only === 'tree' ? 'mutation' : 'tree';
+    fs.writeFileSync(hookFile, `#!/bin/sh\nif [ "$(basename "$(pwd -P)")" = "${only}" ]; then mkdir -p node_modules/fake-dep && echo 'module.exports = "HOOK_ONLY";' > node_modules/fake-dep/index.js; fi\n`, { mode: 0o755 });
+    // 對照：這個環境的 git 真的會跑這個掛鉤，而且只替指名的那一棵裝
+    const probe = tmp('review-launch-hook-probe-');
+    sh(r4, 'worktree', 'add', '-q', '--detach', path.join(probe, only), head4);
+    sh(r4, 'worktree', 'add', '-q', '--detach', path.join(probe, other), head4);
+    assert.ok(fs.existsSync(path.join(probe, only, 'node_modules', 'fake-dep', 'index.js')), `前提：掛鉤替 ${only} 裝了相依`);
+    assert.ok(!fs.existsSync(path.join(probe, other, 'node_modules')), `前提：掛鉤沒替 ${other} 裝`);
+    sh(r4, 'worktree', 'remove', '--force', path.join(probe, only));
+    sh(r4, 'worktree', 'remove', '--force', path.join(probe, other));
+    for (const launcherDeps of [false, true]) {
+      fs.rmSync(path.join(r4, 'node_modules'), { recursive: true, force: true });
+      if (launcherDeps) {
+        fs.mkdirSync(path.join(r4, 'node_modules', 'fake-dep'), { recursive: true });
+        fs.writeFileSync(path.join(r4, 'node_modules', 'fake-dep', 'index.js'), 'module.exports = "SOURCE";\n');
+      }
+      assert.equal(Boolean(findNodeModulesSource(r4)), launcherDeps, `前提：發射端${launcherDeps ? '有' : '沒有'}可複製的相依`);
+      const when = `掛鉤只替 ${only} 裝、發射端${launcherDeps ? '有' : '沒有'}相依`;
+      const dir5 = tmp('review-launch-out-');
+      const res = main(['7', '--reviewer', 'Beta'], { settings: settingsFor(), platform: fakePlatform(answersFor({ head: head4, base: base4 })), cwd: r4, dir: dir5, template: TEMPLATE });
+      assert.equal(res.code, 2, `${when}：${res.lines.join('\n')}`);
+      assert.match(res.lines.join('\n'), launcherDeps
+        ? /受審版本開出來的樹相依不一致（沿用樹裡既有的 1 棵、從發射端複製的 1 棵、沒有相依的 0 棵）/u
+        : /受審版本開出來的樹相依不一致（沿用樹裡既有的 1 棵、從發射端複製的 0 棵、沒有相依的 1 棵）/u, when);
+      assert.deepEqual(fs.readdirSync(dir5), [], `${when}：一個資料夾都不可以留`);
+      assert.ok(!sh(r4, 'worktree', 'list').includes(fs.realpathSync(dir5)), `${when}：開到一半的樹要收掉`);
     }
   }
 });

@@ -20,7 +20,8 @@
 //   ④「相關裁示」只列問在本支、配到的 ⚖️（判斷用待裁清單工具那一份），對話裡講過、沒貼留痕的列不到；它讀的整個專案的留言有沒有給齊
 //     也看不到（一次抓完時分頁是登記指令的責任；一頁一頁問時守不到的見 platform.js 的 askEveryPage）；
 //   ⑤收樹只核兩棵樹（狀態不看被忽略的檔）；複審者在暫存區另建的東西只列出比開樹晚的第一層、不刪，也不保證列齊（別的程式同時寫的也會被列進來）；
-//   ⑥「相依」一格照開樹時實際做的寫：受審版本開出來的樹裡已經有 node_modules 就沿用、不複製，那一份是不是照鎖檔裝的不驗；
+//   ⑥「相依」一格照開樹時實際做的寫：受審版本開出來的樹裡都已經有 node_modules 就沿用、不複製，那一份是不是照鎖檔裝的不驗
+//     （有的樹有、有的沒有時不產生）；
 //     從複製來源複製時只比受審版本與來源那棵樹的 package-lock.json 逐位元組相不相同（只差排版也算不同）：
 //     來源的 node_modules 是不是照它的鎖檔裝的不驗，也不照受審版本的鎖檔另裝一份（理財 FIN-067；另裝記在待辦）。
 // 退出碼：0＝做好了；1＝代貼結論或收樹時核到樹不乾淨、HEAD 變了或上了鎖而沒貼／沒收，或收到一半（要人看）；2＝做不了（設定沒填、平台問不到、git 出錯、路徑不安全、範本對不上、結論格式不對或已貼過、參數不對）。⚠️ 不是閘。
@@ -1318,12 +1319,15 @@ function validatePreexistingTreeNodeModules(treeDir) {
  * linked 是 linkNodeModules 的回傳，開樹之後才有：樹裡開出來就有 node_modules 的沿用、不複製，這時不比鎖檔。
  * 開樹前只看發射端的話，會把沿用的情形寫成「複製自發射端」或「樹裡沒有相依」（套件 #151 r1 R1）。
  * 找來源出錯在 linkNodeModules 就丟了（送審退 2、開到一半的樹收回去），到不了這裡。
- * @param {{kept: number, copied: number, source: object|null}} linked
+ * @param {{trees: number, kept: number, copied: number, source: object|null}} linked
  */
 function describeDeps(root, rev, label, linked) {
-  // 同一個版本開的幾棵樹本該一樣；一棵沿用、一棵複製時，提示只有一格，寫哪一種都不是實話
-  if (linked.kept > 0 && linked.copied > 0) {
-    throw new LaunchError(`${label}開出來的樹相依不一致（沿用樹裡既有的 ${linked.kept} 棵、從發射端複製的 ${linked.copied} 棵）：「相依」那一格寫不出實話，不產生`);
+  // 同一個版本開的幾棵樹本該一樣；有的沿用、有的複製或根本沒有相依時（例如成功的 post-checkout 掛鉤只替其中一棵裝），
+  // 提示只有一格，寫哪一種都不是實話（套件 #151 r2）。只認三種一致的狀態：全部沿用、全部複製、沒有來源也全部沒有
+  const missing = linked.trees - linked.kept - linked.copied;
+  const uniform = linked.kept === linked.trees || linked.copied === linked.trees || (!linked.source && missing === linked.trees);
+  if (!uniform) {
+    throw new LaunchError(`${label}開出來的樹相依不一致（沿用樹裡既有的 ${linked.kept} 棵、從發射端複製的 ${linked.copied} 棵、沒有相依的 ${missing} 棵）：「相依」那一格寫不出實話，不產生`);
   }
   if (linked.kept > 0) return `沒有複製：${label}開出來的樹裡已經有 node_modules，沿用它（是不是照${label}的鎖檔裝的不驗）`;
   const { source } = linked;
@@ -1352,8 +1356,9 @@ function describeDeps(root, rev, label, linked) {
 
 /**
  * 樹開出來就有 node_modules 的驗過沿用，其餘從發射端複製一份。
- * 回傳實際做了什麼（沿用幾棵、複製幾棵、從哪裡複製）：「相依」那一格照這個寫，不另外猜（套件 #151 r1 R1）。
- * @returns {{kept: number, copied: number, source: object|null}}
+ * 回傳實際做了什麼（共幾棵、沿用幾棵、複製幾棵、從哪裡複製）：「相依」那一格照這個寫，不另外猜（套件 #151 r1 R1）。
+ * 共幾棵也要回：沒有可複製的來源時，沒沿用的那幾棵就是沒有相依，要算得出來（套件 #151 r2）。
+ * @returns {{trees: number, kept: number, copied: number, source: object|null}}
  */
 function linkNodeModules(root, folder, trees, rec = null) {
   const preexisting = new Set();
@@ -1363,7 +1368,7 @@ function linkNodeModules(root, folder, trees, rec = null) {
     }
   }
   const source = findNodeModulesSource(root);
-  if (!source) return { kept: preexisting.size, copied: 0, source: null };
+  if (!source) return { trees: trees.length, kept: preexisting.size, copied: 0, source: null };
   const inspected = inspectNodeModulesTree(source.sourceDir, source.worktreeDir);
   const byTree = {};
   if (rec) {
@@ -1386,7 +1391,7 @@ function linkNodeModules(root, folder, trees, rec = null) {
     delete rec.linkedNodeModules;
     delete rec.linkedNodeModulesByTree;
   }
-  return { kept: preexisting.size, copied: Object.keys(byTree).length, source };
+  return { trees: trees.length, kept: preexisting.size, copied: Object.keys(byTree).length, source };
 }
 
 function getExpectedNodeModulesTarget(t, rec) {
