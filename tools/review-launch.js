@@ -1315,7 +1315,8 @@ function validatePreexistingTreeNodeModules(treeDir) {
  * 不是照受審版本的鎖檔裝的：動到相依的變更，複審者跑的考題、掃描者讀的原始碼會是舊版，從提示上看不出來
  * （理財 #756 的掃描讀到的就是舊版）。複製時比受審版本（掃描時是要掃的版本，用 label 指名）與複製來源那棵樹的
  * package-lock.json，結論寫進提示；複審者照結論範本，在「本輪實際用的設定」寫明跑的是哪一份相依。
- * 只比位元組：只差排版也報不同（寧可多報）。來源那棵樹的鎖檔是連結就不跟過去讀，當成比不了。
+ * 只比位元組：只差排版也報不同（寧可多報）。來源那棵樹的鎖檔是連結就不跟過去讀，讀不到（例如權限）也一樣，都當成比不了：
+ * 這一格只是說明，不因為它擋下整次送審或掃描（套件 #151 掃描第 3 條）。
  * linked 是 linkNodeModules 的回傳，開樹之後才有：樹裡開出來就有 node_modules 的沿用、不複製，這時不比鎖檔。
  * 開樹前只看發射端的話，會把沿用的情形寫成「複製自發射端」或「樹裡沒有相依」（套件 #151 r1 R1）。
  * 找來源出錯在 linkNodeModules 就丟了（送審退 2、開到一半的樹收回去），到不了這裡。
@@ -1342,15 +1343,23 @@ function describeDeps(root, rev, label, linked) {
   const blob = spawnSync('git', ['cat-file', 'blob', m[3]], { cwd: root, env: gitEnv(), maxBuffer: 256 * 1024 * 1024 });
   if (blob.error || blob.status !== 0) throw new LaunchError(`讀不到${label}的 package-lock.json（git cat-file 退 ${blob.status}）`);
   const local = path.join(source.worktreeDir, 'package-lock.json');
+  // 只寫錯誤代碼：錯誤訊息帶本機路徑，這一格會進提示
+  const unreadable = (e) => cannot(where, `的 package-lock.json 讀不到（${(e && e.code) || '原因不明'}）`);
   let st;
   try {
     st = fs.lstatSync(local);
   } catch (e) {
     if (e && e.code === 'ENOENT') return cannot(where, '沒有 package-lock.json');
-    throw e;
+    return unreadable(e);
   }
   if (!st.isFile()) return cannot(where, '的 package-lock.json 不是一般檔案');
-  if (blob.stdout.equals(fs.readFileSync(local))) return `${from}；${label}的 package-lock.json 跟${where}的逐位元組相同`;
+  let mine;
+  try {
+    mine = fs.readFileSync(local);
+  } catch (e) {
+    return unreadable(e);
+  }
+  if (blob.stdout.equals(mine)) return `${from}；${label}的 package-lock.json 跟${where}的逐位元組相同`;
   return `⚠️ ${from}，${label}的 package-lock.json 跟${where}的不同：樹裡的相依是${where}裝的那一份，不是${label}鎖檔指定的版本`;
 }
 

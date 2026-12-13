@@ -29,6 +29,7 @@
 //   ⑮「相依」一格（理財 FIN-067）：照開樹時實際做的寫。受審版本（掃描時是要掃的版本）開出來的樹裡已經有 node_modules＝沿用、
 //     寫「沒有複製」（送審與掃描、發射端有沒有相依都實跑，並核樹裡載到的是受審版本自己那一份；套件 #151 r1 R1）；
 //     從發射端複製時比兩邊的 package-lock.json，寫出相同、不同（只差排版也算）、哪一邊沒有、不是一般檔案（發射端的鎖檔是連結就不跟過去讀）、
+//     發射端的鎖檔讀不到（照「比不了」寫、送審與掃描照常開樹、只寫錯誤代碼；以 root 跑時改權限那一題不跑，路徑中間是一般檔案那一句照跑）、
 //     沒有可複製的相依；從別棵樹發射時比的是主工作樹那一份；有的樹沿用、有的複製或沒有相依＝不產生（成功的 post-checkout 掛鉤
 //     只替其中一棵裝，兩個方向都核）；找來源出錯＝送審退 2、開到一半的樹收回去；
 //     送審與掃描提示都填進那一格（②、⑫ 各核沒有相依時那一句）。
@@ -6631,6 +6632,12 @@ test('⑮「相依」一格（理財 FIN-067）：照開樹時實際做的寫—
     // 只差排版也算不同（只比位元組）
     fs.writeFileSync(r.lock, V2.replaceAll('\n', '\r\n'));
     assert.equal(describeDeps(r.dir, v2, '受審版本', linkedAt(r.dir)), DIFF);
+    // 發射端的鎖檔探不到（路徑中間是一般檔案＝ENOTDIR，以 root 跑也造得出來）：照「比不了」寫、不丟錯（套件 #151 掃描第 3 條）。
+    // 讀檔那一步出錯（權限）由題名含「讀不到（權限）」的那一題實跑送審與掃描
+    const notDir = path.join(tmp('review-launch-deps-notdir-'), 'file');
+    fs.writeFileSync(notDir, '');
+    assert.equal(describeDeps(r.dir, v2, '受審版本', { trees: 2, kept: 0, copied: 2, source: { sourceDir: path.join(r.dir, 'node_modules'), worktreeDir: notDir } }),
+      cannot('主工作樹', '的 package-lock.json 讀不到（ENOTDIR）').replace('複製自發射端這棵樹', '複製自主工作樹'));
     // 發射端的鎖檔是連結：指到內容相同的檔也不跟過去讀
     fs.writeFileSync(path.join(r.dir, 'elsewhere.json'), V2);
     fs.rmSync(r.lock);
@@ -6771,5 +6778,38 @@ test('⑮「相依」一格（理財 FIN-067）：照開樹時實際做的寫—
       assert.deepEqual(fs.readdirSync(dir5), [], `${when}：一個資料夾都不可以留`);
       assert.ok(!sh(r4, 'worktree', 'list').includes(fs.realpathSync(dir5)), `${when}：開到一半的樹要收掉`);
     }
+  }
+});
+
+test('⑮「相依」一格：發射端自己的 package-lock.json 讀不到（權限）時照「比不了」寫、送審與掃描照常開樹，那一句只寫錯誤代碼（套件 #151 掃描第 3 條）', (t) => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) { t.skip('以 root 跑時改權限擋不住讀檔，造不出讀不到'); return; }
+  const V1 = '{\n  "lockfileVersion": 3,\n  "packages": { "node_modules/x": { "version": "1.0.0" } }\n}\n';
+  const V2 = V1.replace('1.0.0', '2.0.0');
+  const LINE = '複製自發射端這棵樹的 node_modules；發射端這棵樹的 package-lock.json 讀不到（EACCES），比不了是不是同一份相依';
+  const r = lockRepo([V1, V2]);
+  const [base, head] = r.shas;
+  sh(r.dir, 'checkout', '-q', '--detach', base);
+  fs.chmodSync(r.lock, 0o000);
+  const dir = tmp('review-launch-out-');
+  const dir2 = tmp('scan-launch-out-');
+  try {
+    assert.throws(() => fs.readFileSync(r.lock), { code: 'EACCES' }, '前提：發射端的鎖檔真的讀不到');
+    const out = launch('7', 'Beta', { settings: settingsFor(), platform: fakePlatform(answersFor({ head, base })), cwd: r.dir, dir, template: TEMPLATE });
+    assert.equal(out.code, 0, out.lines.join('\n'));
+    assert.equal(out.prompt.split('\n').find((l) => l.startsWith('- 相依：')), `- 相依：${LINE}`, out.prompt);
+    assert.ok(fs.existsSync(path.join(out.record.tree, 'node_modules', 'fake-dep', 'index.js')), '相依照舊複製進審查樹');
+    const scannerCfg = {
+      participant: 'Gamma', launch: '由掃描發射者執行 tools/review-launch.js --scan', assignedBy: '專案設定', tieBreaker: '由實作者發起',
+      fallback: '未執行：<原因>', strongest: 'grok-strong', maxEffort: 'xhigh', source: 'Grok CLI',
+      command: 'grok --cwd {scanTree} --model {model} --reasoning-effort {effort} --permission-mode plan --sandbox read-only --prompt-file {promptFile} > {outFile}',
+    };
+    const s = settingsFor({ participants: [...settingsFor().participants, { role: 'AI 丙', id: 'Gamma', account: 'ai-acct' }], owner: 'Boss', scanner: scannerCfg });
+    const pass = verdict('Beta', 1, head, '通過', { id: 'pass15u', createdAt: '2026-10-19T12:00:00Z' });
+    const ok = main(['--scan', '7', '--dir', dir2], { settings: s, platform: fakePlatform(answersFor({ head, base }, { comments: [pass] })), cwd: r.dir });
+    assert.equal(ok.code, 0, ok.lines.join('\n'));
+    assert.equal(ok.prompt.split('\n').find((l) => l.startsWith('- 掃描樹裡的相依：')), `- 掃描樹裡的相依：${LINE}`, ok.prompt);
+  } finally {
+    fs.chmodSync(r.lock, 0o644);
+    spawnSync('git', ['worktree', 'prune'], { cwd: r.dir, env: gitEnv() });
   }
 });
