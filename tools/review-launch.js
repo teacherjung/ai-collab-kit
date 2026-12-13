@@ -20,7 +20,8 @@
 //   ④「相關裁示」只列問在本支、配到的 ⚖️（判斷用待裁清單工具那一份），對話裡講過、沒貼留痕的列不到；它讀的整個專案的留言有沒有給齊
 //     也看不到（一次抓完時分頁是登記指令的責任；一頁一頁問時守不到的見 platform.js 的 askEveryPage）；
 //   ⑤收樹只核兩棵樹（狀態不看被忽略的檔）；複審者在暫存區另建的東西只列出比開樹晚的第一層、不刪，也不保證列齊（別的程式同時寫的也會被列進來）；
-//   ⑥「相依」一格只比受審版本與複製來源那棵樹的 package-lock.json 逐位元組相不相同（只差排版也算不同）：
+//   ⑥「相依」一格照開樹時實際做的寫：受審版本開出來的樹裡已經有 node_modules 就沿用、不複製，那一份是不是照鎖檔裝的不驗；
+//     從複製來源複製時只比受審版本與來源那棵樹的 package-lock.json 逐位元組相不相同（只差排版也算不同）：
 //     來源的 node_modules 是不是照它的鎖檔裝的不驗，也不照受審版本的鎖檔另裝一份（理財 FIN-067；另裝記在待辦）。
 // 退出碼：0＝做好了；1＝代貼結論或收樹時核到樹不乾淨、HEAD 變了或上了鎖而沒貼／沒收，或收到一半（要人看）；2＝做不了（設定沒填、平台問不到、git 出錯、路徑不安全、範本對不上、結論格式不對或已貼過、參數不對）。⚠️ 不是閘。
 'use strict';
@@ -63,7 +64,7 @@ const FILL = [
   ['<全審／只核差異>', 'scope'], ['<留言連結；第 1 輪寫「沒有」>', 'previous'], ['<留言連結；沒有寫「沒有」>', 'rulings'],
   ['<路徑>', 'reviewTree'], ['<路徑>', 'mutationCopy'],
   ['<指令；照專案設定「複審者的模型與怎麼起」那一節或專案說明寫的>', 'copyTest'],
-  ['<相依；照送審產生器比對受審版本與複製來源的鎖檔寫>', 'deps'],
+  ['<相依；照送審產生器開樹時實際做的寫>', 'deps'],
   ['<指令>', 'fullDiff'], ['<指令；第 1 輪寫「沒有」>', 'roundDiff'], ['<識別值>', 'implementer'],
   ['<版本碼>', 'base'],
   ['<來源字串>', 'source'], ['<識別值>', 'reviewer'], ['<來源字串>', 'source'], ['<短碼>', 'headShort'],
@@ -75,7 +76,7 @@ const SCAN_FILL = [
   ['<連結>', 'changeLink'], ['<完整版本碼>', 'head'], ['<短碼>', 'headShort'],
   ['<主幹分支名>', 'baseBranch'], ['<版本碼>', 'base'], ['<高／中／低>', 'tier'],
   ['<留言連結>', 'passCommentLink'], ['<路徑>', 'scanTree'], ['<指令>', 'fullDiff'],
-  ['<相依；照送審產生器比對要掃的版本與複製來源的鎖檔寫>', 'deps'],
+  ['<相依；照送審產生器開樹時實際做的寫>', 'deps'],
   ['<識別值>', 'implementer'], ['<識別值>', 'reviewer'],
   ['<識別值>', 'scanner'], ['<來源字串>', 'source'],
   ['<識別值>', 'scanner'], ['<來源字串>', 'source'], ['<短碼>', 'headShort'],
@@ -482,12 +483,14 @@ function launch(changeArg, reviewerArg, { settings = readSettings(), platform = 
     rulings: related.length ? related.join('、') : '沒有',
     reviewTree: tree, mutationCopy: mutation,
     copyTest: substitute(rl.copyTest, { mutationCopy: mutation }, '副本跑考題指令').text,
-    deps: describeDeps(root, head, '受審版本'),
+    deps: '（開樹後填）',
     fullDiff: `git diff ${base}...${head}`,
     roundDiff: previous ? `git diff ${fullSha(root, previous.h.sha)}..${head}` : '沒有',
     postComment: substitute(rl.postComment, { project, change: id }, '貼結論的指令').text,
   };
-  const prompt = fill(tpl, values);
+  // 「相依」那一格要開樹、linkNodeModules 做完才知道（套件 #151 r1 R1）：開樹前先用暫填值核一次範本與其他格，開樹後重填
+  fill(tpl, values);
+  let prompt = null;
   if (fs.existsSync(folder)) throw new LaunchError(`${folder} 已經在了：上一次的樹還沒收（先跑 --close ${id}），或這一輪已經送過`);
 
   const record = { change: id, reviewer, round, head, base, root, tree, mutation, promptFile, outFile, startedAt: now().toISOString() };
@@ -509,7 +512,8 @@ function launch(changeArg, reviewerArg, { settings = readSettings(), platform = 
       const got = git(t, ['rev-parse', 'HEAD']);
       if (got !== head) throw new LaunchError(`${t} 開出來是 ${got}，不是受審版本 ${head}`);
     }
-    linkNodeModules(root, folder, [tree, mutation], record);
+    const linked = linkNodeModules(root, folder, [tree, mutation], record);
+    prompt = fill(tpl, { ...values, deps: describeDeps(root, head, '受審版本', linked) });
     try {
       fs.writeFileSync(promptFile, prompt);
       fs.writeFileSync(path.join(folder, 'launch.json'), `${JSON.stringify(record, null, 1)}\n`);
@@ -1306,20 +1310,23 @@ function validatePreexistingTreeNodeModules(treeDir) {
 }
 
 /**
- * 「相依」那一格要填的話（理財 FIN-067）。審查樹與掃描樹的 node_modules 是從發射端複製的（linkNodeModules），
+ * 「相依」那一格要填的話（理財 FIN-067）。審查樹與掃描樹開出來沒有 node_modules 時，linkNodeModules 從發射端複製一份，
  * 不是照受審版本的鎖檔裝的：動到相依的變更，複審者跑的考題、掃描者讀的原始碼會是舊版，從提示上看不出來
- * （理財 #756 的掃描讀到的就是舊版）。這裡比受審版本（掃描時是要掃的版本，用 label 指名）與複製來源那棵樹的
+ * （理財 #756 的掃描讀到的就是舊版）。複製時比受審版本（掃描時是要掃的版本，用 label 指名）與複製來源那棵樹的
  * package-lock.json，結論寫進提示；複審者照結論範本，在「本輪實際用的設定」寫明跑的是哪一份相依。
  * 只比位元組：只差排版也報不同（寧可多報）。來源那棵樹的鎖檔是連結就不跟過去讀，當成比不了。
- * 找來源時出錯不在這裡丟：照原樣留給開樹後的 linkNodeModules 丟，開到一半失敗的收法才不變。
+ * linked 是 linkNodeModules 的回傳，開樹之後才有：樹裡開出來就有 node_modules 的沿用、不複製，這時不比鎖檔。
+ * 開樹前只看發射端的話，會把沿用的情形寫成「複製自發射端」或「樹裡沒有相依」（套件 #151 r1 R1）。
+ * 找來源出錯在 linkNodeModules 就丟了（送審退 2、開到一半的樹收回去），到不了這裡。
+ * @param {{kept: number, copied: number, source: object|null}} linked
  */
-function describeDeps(root, rev, label) {
-  let source;
-  try {
-    source = findNodeModulesSource(root);
-  } catch (e) {
-    return `比不了：找可複製的 node_modules 時出錯（${(e && e.message) || '不明錯誤'}）`;
+function describeDeps(root, rev, label, linked) {
+  // 同一個版本開的幾棵樹本該一樣；一棵沿用、一棵複製時，提示只有一格，寫哪一種都不是實話
+  if (linked.kept > 0 && linked.copied > 0) {
+    throw new LaunchError(`${label}開出來的樹相依不一致（沿用樹裡既有的 ${linked.kept} 棵、從發射端複製的 ${linked.copied} 棵）：「相依」那一格寫不出實話，不產生`);
   }
+  if (linked.kept > 0) return `沒有複製：${label}開出來的樹裡已經有 node_modules，沿用它（是不是照${label}的鎖檔裝的不驗）`;
+  const { source } = linked;
   if (!source) return '沒有複製：發射端找不到 node_modules，樹裡沒有相依';
   const where = source.worktreeDir === nativeRealpath(root) ? '發射端這棵樹' : '主工作樹';
   const from = `複製自${where}的 node_modules`;
@@ -1343,6 +1350,11 @@ function describeDeps(root, rev, label) {
   return `⚠️ ${from}，${label}的 package-lock.json 跟${where}的不同：樹裡的相依是${where}裝的那一份，不是${label}鎖檔指定的版本`;
 }
 
+/**
+ * 樹開出來就有 node_modules 的驗過沿用，其餘從發射端複製一份。
+ * 回傳實際做了什麼（沿用幾棵、複製幾棵、從哪裡複製）：「相依」那一格照這個寫，不另外猜（套件 #151 r1 R1）。
+ * @returns {{kept: number, copied: number, source: object|null}}
+ */
 function linkNodeModules(root, folder, trees, rec = null) {
   const preexisting = new Set();
   for (const t of trees) {
@@ -1351,7 +1363,7 @@ function linkNodeModules(root, folder, trees, rec = null) {
     }
   }
   const source = findNodeModulesSource(root);
-  if (!source) return null;
+  if (!source) return { kept: preexisting.size, copied: 0, source: null };
   const inspected = inspectNodeModulesTree(source.sourceDir, source.worktreeDir);
   const byTree = {};
   if (rec) {
@@ -1374,7 +1386,7 @@ function linkNodeModules(root, folder, trees, rec = null) {
     delete rec.linkedNodeModules;
     delete rec.linkedNodeModulesByTree;
   }
-  return Object.keys(byTree).length ? { sourceDir: source.sourceDir, byTree } : null;
+  return { kept: preexisting.size, copied: Object.keys(byTree).length, source };
 }
 
 function getExpectedNodeModulesTarget(t, rec) {
@@ -2537,9 +2549,11 @@ function scanLaunch(changeArg, { scanner: scannerArg = null, tier: tierArg = nul
     passCommentLink,
     scanTree: tree,
     fullDiff: `git diff ${base}...${head}`,
-    deps: describeDeps(root, head, '要掃的版本'),
+    deps: '（開樹後填）',
   };
-  const prompt = fill(tpl, values, SCAN_FILL);
+  // 同送審：「相依」那一格開樹後重填（套件 #151 r1 R1）
+  fill(tpl, values, SCAN_FILL);
+  let prompt = null;
   const canReplaceClosedScan = () => {
     try {
       if (fs.existsSync(path.join(folder, 'post.lock'))) return false;
@@ -2585,7 +2599,8 @@ function scanLaunch(changeArg, { scanner: scannerArg = null, tier: tierArg = nul
         created.push(tree);
         const got = git(tree, ['rev-parse', 'HEAD']);
         if (got !== head) throw new LaunchError(`${tree} 開出來是 ${got}，不是要掃的版本 ${head}`);
-        linkNodeModules(root, folder, [tree], record);
+        const linked = linkNodeModules(root, folder, [tree], record);
+        prompt = fill(tpl, { ...values, deps: describeDeps(root, head, '要掃的版本', linked) }, SCAN_FILL);
         try {
           fs.writeFileSync(promptFile, prompt);
           fs.writeFileSync(path.join(folder, 'scan.json'), `${JSON.stringify(record, null, 1)}\n`);
@@ -5170,4 +5185,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { describeDeps, isScanOnlyReviewer, decodeTextEscapes, backslashTolerantPattern, lstatChain, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
+module.exports = { describeDeps, findNodeModulesSource, isScanOnlyReviewer, decodeTextEscapes, backslashTolerantPattern, lstatChain, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
