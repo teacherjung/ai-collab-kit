@@ -2655,6 +2655,11 @@ test('⑧ 收尾時 kill 回 EPERM 只算這一刻不明（runProbeCommand；套
     return { result, events, sh, elapsed: Date.now() - started, evidence: `${events.join(' ')}｜error=${result.error && result.error.code}、cleanupFailed=${result.cleanupFailed}` };
   };
   const sleeperOf = (res) => Number(String(res.result.stdout).trim());
+  // 收尾用：pid 讀不到時 Number('') 是 0，process.kill(0 或 -0) 會打到跑考題的這一組，所以不是大於 1 的整數就不送
+  const reap = (target, group) => {
+    if (!Number.isSafeInteger(target) || target <= 1) return;
+    try { process.kill(group ? -target : target, 'SIGKILL'); } catch { /* 已經不在 */ }
+  };
   try {
     // ① 前 25 次探測回 EPERM，之後照真的探（sh 已結束、回收後是 ESRCH）：要收；EPERM 那幾輪一個訊號都不送。
     // 25 次是為了讓「一探到 EPERM 就定案」的判法一定紅：那種判法只在等管線關閉時重探，管線一關就只再探一次
@@ -2706,7 +2711,7 @@ test('⑧ 收尾時 kill 回 EPERM 只算這一刻不明（runProbeCommand；套
       assert.equal(d.result.cleanupFailed, false, d.evidence);
       assert.throws(() => process.kill(sleeperOf(d), 0), { code: 'ESRCH' });
     } finally {
-      try { process.kill(sleeperOf(d), 'SIGKILL'); } catch { /* 已經不在 */ }
+      reap(sleeperOf(d), false);
     }
 
     // ⑤ 兩組：sh 那一組先回 EPERM 三次，另一組（自己開群組、登記在追蹤檔）活著：活著那組在 sh 還不明時就收到 SIGTERM
@@ -2735,7 +2740,7 @@ test('⑧ 收尾時 kill 回 EPERM 只算這一刻不明（runProbeCommand；套
       assert.equal(e.result.cleanupFailed, false, e.evidence);
       assert.throws(() => process.kill(sleeperOf(e), 0), { code: 'ESRCH' });
     } finally {
-      try { process.kill(-sleeperOf(e), 'SIGKILL'); } catch { /* 已經不在 */ }
+      reap(sleeperOf(e), true);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

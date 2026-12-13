@@ -563,7 +563,7 @@ function makeProbeError(code) {
  * - 從 exit、error、逾時或取消即啟動群組收尾（不等 close 才開始，避免後代持有管線造成無限等待）；
  * - 取消或殘留程序收尾時先送 SIGTERM、保留非同步寬限期（預設 360ms 供內層如 runGrokChild 的 250ms 升級收尾），仍存活再送 SIGKILL；
  * - 確認程序群組清空（ESRCH）且管線關閉才回傳；若在 cleanupMs 期限內無法確認清空，明確標記 cleanupFailed 與 ECLEANUP 錯誤。
- * - 探測或送訊號回 EPERM 只算那一組這一刻不明，期限內照原間隔再探，不送訊號給它（套件 #147 的 Fable 代裁；理由見 probeGroups 上方）。
+ * - 探測或送訊號回 EPERM 只算那一組這一刻不明、不記失敗，期限內照原間隔再探；探到 EPERM 的那一輪不送訊號給它（套件 #147 的 Fable 代裁；理由見 probeGroups 上方）。
  */
 async function runProbeCommand(cmd, {
   cwd,
@@ -747,7 +747,8 @@ async function runProbeCommand(cmd, {
     }
     // 每一組各探一次。群組只剩還沒被回收的殭屍時 macOS 回 EPERM、回收後才回 ESRCH（套件待辦「Grok 有界子程序」12/12 的量測），
     // 所以 EPERM 只代表那一組「這一刻不明」：收尾期限內再探，全部都探到 ESRCH 才算清空；
-    // 有一組丟 EPERM 以外的錯誤、或沒有可追蹤的群組＝unknown，照舊當場定案（套件 #147 的 Fable 代裁）。
+    // 有一組丟 EPERM 以外的錯誤、或沒有可追蹤的群組＝unknown：這一輪不送訊號，也不為它等滿收尾期限；等管線關閉、子程序結束時照樣重探，
+    // 收尾最後再探一次、以那一次為準（套件 #147 的 Fable 代裁只放寬 EPERM，這一類照舊）。
     // alive 只列這一輪探到活著的那幾組：訊號只送給它們，探到 EPERM 的那一組不送、只等下一輪。
     function probeGroups() {
       const { pids } = readPgidState();

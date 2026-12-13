@@ -2838,7 +2838,9 @@ test('Grok 有界子程序診斷分離觸發與清理且不留合成機密', asy
   assert.equal(missing.diagnostic.childExitCode, null);
   assert.equal(JSON.stringify(missing.diagnostic).includes(secret), false);
   // 子程序要在收尾期限內自己結束（啟動後 250 毫秒）才造得出「管線已關、群組狀態不明」；收尾 500 毫秒等於要它在約 300 毫秒內啟動完，
-  // 機器忙時可能趕不上（套件 #147 的代裁：這一段只動時間窗）。收尾期限是上限、不是固定等這麼久：子程序一結束這一題就往下走（12/13 本機閒時量：改前後都約 430〜450 毫秒）。
+  // 機器忙時可能趕不上（套件 #147 的代裁：這一段只動時間窗）。這裡的假 kill 探群組一律回 EPERM，EPERM 只算這一刻不明、收尾期限內照間隔再探
+  // （題名「kill 回 EPERM 只算這一刻不明」那一題），所以這一段要等到收尾期限才拒收。這個代價是套件 #147 的 Fable 代裁預期的，
+  // 那則也寫了不要為了省時間把期限縮回窄時間窗：期限越短，機器忙時越容易紅在子程序結束碼那一句。
   const combined = await runGrokChild(process.execPath, ['-e', 'setTimeout(()=>process.exit(0),250)'], { env: gitEnv() }, {
     wallMs: 50, cleanupMs: 5000,
     kill(pid, signal) { if (signal === 0) throw Object.assign(new Error(secret), { code: 'EPERM' }); return process.kill(pid, signal); },
