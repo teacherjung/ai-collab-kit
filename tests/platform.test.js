@@ -5,6 +5,7 @@
 // （2026-09-14 加第十個 allComments：待裁清單要掃整個專案的留言。）
 // （2026-10-08 加第十一、十二個 repoTree、repoFile：下游落後在套件這邊讀使用專案的倉庫。）
 // （2026-12-07 加第十三個 allCommentsPage，選填：待裁清單一頁一頁問、失敗只重問那一頁。）
+// （2026-12-14 加第十四個 allCommentsSincePage，選填：指令列記住抓過的留言、下次只抓有變的。）
 //
 // 守得到的：
 //   ①沒登記的動作被問到＝丟錯，**絕不回空答案**——空陣列會讓「沒有未撤銷的阻擋」「沒有別支疊在上面」
@@ -21,6 +22,10 @@
 //     重複的同一則只留一次，整頁重複或翻不到空頁＝丟錯；答案不是陣列（含假平台什麼都沒回）＝丟錯、不重問；選填動作沒登記不算缺。
 //   ⑧讀整個專案的留言（askAllComments）：登記了 allCommentsPage 就一頁一頁問、不問 allComments；沒登記（缺、填未設定）只問一次
 //     allComments；設定照樣交給平台；平台物件的方法照 platform.ask(...) 呼叫（方法裡用 this 照常）；某一頁試滿還失敗照樣丟錯、說第幾頁。
+//   ⑨只抓有變的（allCommentsSincePage＋快取）：沒給快取、沒填倉庫名＝不走這條；沒有快取＝從 1970 問起、寫快取；
+//     快取能用＝從「最新編輯時間－10 分鐘」問起，編輯過的就地換掉、新的接在後面、比較舊的不蓋新的；
+//     快取滿一天、別的倉庫、形狀壞、時間在未來、版本不對＝整個重抓；抓不到或編輯時間讀不出＝丟錯而且不寫快取；
+//     快取寫不進去照樣回答案；回出去的不帶 updatedAt；檔案快取來回一趟、倉庫名的斜線不會變成子資料夾、不留暫存檔。
 //
 // ⚠️ 守不到的：**答案是不是真的**。這一層只驗形狀；翻譯寫錯、平台騙人，都擋不住——
 //    原專案那些閘同樣只能相信平台回的東西。也不驗那條指令有沒有副作用。
@@ -44,6 +49,7 @@ const GOOD = {
   comments: [{ id: 'c1', author: 'someone', body: '通過', createdAt: '2026-09-13T00:00:00Z' }],
   allComments: [{ id: 'c1', author: 'someone', body: '通過', createdAt: '2026-09-13T00:00:00Z', change: '7' }],
   allCommentsPage: [{ id: 'c1', author: 'someone', body: '通過', createdAt: '2026-09-13T00:00:00Z', change: '7' }],
+  allCommentsSincePage: [{ id: 'c1', author: 'someone', body: '通過', createdAt: '2026-09-13T00:00:00Z', change: '7', updatedAt: '2026-09-13T00:00:00Z' }],
   changedFiles: [{ path: 'a.js', status: 'modified', previousPath: null }],
   checks: [{ name: '三關', status: 'completed', conclusion: 'success', completedAt: '2026-09-13T01:00:00Z', producer: 'ci' }],
   requiredChecks: [{ name: '三關', producer: 'ci' }],
@@ -66,7 +72,7 @@ function allRegistered(overrides = {}) {
   }
   return settingsWith({ ...ops, ...overrides });
 }
-const ARGS = { change: '7', sha: 'abc123', branch: 'main', repo: 'acme/app', ref: 'main', path: 'kit-lock.json', page: '1' };
+const ARGS = { change: '7', sha: 'abc123', branch: 'main', repo: 'acme/app', ref: 'main', path: 'kit-lock.json', page: '1', since: '2026-09-13T00:00:00Z' };
 const argsFor = (name) => Object.fromEntries(OPERATIONS[name].params.map((p) => [p, ARGS[p]]));
 
 test('每個動作都問得到，而且答案就是登記的指令印出來的東西', () => {
@@ -448,4 +454,165 @@ test('⑧讀整個專案的留言：登記了 allCommentsPage 就一頁一頁問
   assert.throws(() => askAllComments({ settings: s, platform: failing, sleep: (ms) => slept.push(ms) }),
     (e) => e instanceof PlatformError && e.message.includes(`第 2 頁試了 ${RETRY_WAITS_MS.length + 1} 次都抓不到（前 1 頁已抓到 1 則）`));
   assert.deepEqual(slept, RETRY_WAITS_MS, '用的是傳進來的 sleep（考題不真的等）');
+});
+
+// ── 只抓有變的（2026-12-14，選填動作 allCommentsSincePage＋本機快取）──
+// 為什麼：一頁一頁問解決了斷線整條失敗，但每次還是從頭抓整個專案的留言（理財 44 頁、約 21 MB，開工、送審、合併各一次）。
+const { askChangedSince, fileCommentStore, commentCacheFile, cacheProblem, FULL_REFRESH_MS, SINCE_OVERLAP_MS, SINCE_EPOCH } = require('../tools/platform.js');
+const srow = (id, updatedAt, body = '內文') => ({ id, author: 'someone', body, createdAt: '2026-12-01T00:00:00Z', change: '7', updatedAt });
+const NOW = Date.parse('2026-12-14T12:00:00Z');
+function sinceSettings(project = 'acme/app') {
+  const s = allRegistered();
+  s.platform.project = project;
+  return s;
+}
+/** 記憶體裡的快取：記下每次讀寫。 */
+function memStore(initial = null, { failWrite = false } = {}) {
+  return {
+    data: initial, reads: 0, writes: [],
+    read(project) { this.reads += 1; return this.data && this.data.project === project ? JSON.parse(JSON.stringify(this.data)) : this.data; },
+    write(project, data) { if (failWrite) throw new Error('磁碟滿了'); this.writes.push([project, data]); this.data = data; },
+  };
+}
+/** 假平台：每個 since 各一組頁；記下問了什麼。 */
+function sinceFake(bySince) {
+  return {
+    asked: [],
+    ask(op, args) {
+      this.asked.push([op, args.since, args.page]);
+      if (op !== 'allCommentsSincePage') throw new Error(`不該問 ${op}`);
+      const pages = bySince[args.since];
+      if (!pages) throw new Error(`沒想到會從 ${args.since} 問`);
+      const p = pages[Number(args.page) - 1];
+      if (typeof p === 'function') return p();
+      return p === undefined ? [] : p;
+    },
+  };
+}
+
+test('⑨只抓有變的：沒給快取、或沒填倉庫名＝不走這條（照舊一頁一頁問）', () => {
+  const s = sinceSettings();
+  const pagedOnly = { asked: [], ask(op, args) { this.asked.push(op); if (op !== 'allCommentsPage') throw new Error(`不該問 ${op}`); return args.page === '1' ? [row('a')] : []; } };
+  assert.deepEqual(askAllComments({ settings: s, platform: pagedOnly, sleep: () => {} }).map((x) => x.id), ['a'], '沒給 store');
+  for (const project of [undefined, '', UNSET]) {
+    const st = memStore();
+    const p2 = { asked: [], ask: pagedOnly.ask };
+    const settings = sinceSettings();
+    settings.platform.project = project;
+    askAllComments({ settings, platform: p2, sleep: () => {}, store: st });
+    assert.deepEqual([...new Set(p2.asked)], ['allCommentsPage'], `倉庫名是 ${JSON.stringify(project)}`);
+    assert.equal(st.reads + st.writes.length, 0, '不碰快取');
+  }
+  const noSince = sinceSettings();
+  delete noSince.platform.operations.allCommentsSincePage;
+  const st = memStore();
+  askAllComments({ settings: noSince, platform: { asked: [], ask: pagedOnly.ask }, sleep: () => {}, store: st });
+  assert.equal(st.reads, 0, '沒登記 allCommentsSincePage 就不碰快取');
+});
+
+test('⑨沒有快取：從 1970 問起、問到空頁，寫快取（整個重抓時間＝現在、接著抓的點＝最新編輯時間），回出去的不帶 updatedAt', () => {
+  const fake = sinceFake({ [SINCE_EPOCH]: [[srow('a', '2026-12-01T00:00:00Z'), srow('b', '2026-12-10T08:00:00Z')], [srow('c', '2026-12-05T00:00:00Z')], []] });
+  const st = memStore();
+  const got = askAllComments({ settings: sinceSettings(), platform: fake, sleep: () => {}, store: st, now: () => NOW });
+  assert.deepEqual(got.map((x) => x.id), ['a', 'b', 'c']);
+  assert.ok(got.every((x) => !Object.hasOwn(x, 'updatedAt')), '回出去的形狀跟 allComments 一樣');
+  assert.deepEqual(fake.asked.map((x) => x[2]), ['1', '2', '3']);
+  assert.equal(st.writes.length, 1);
+  const [project, data] = st.writes[0];
+  assert.equal(project, 'acme/app');
+  assert.equal(data.fullAt, NOW);
+  assert.equal(data.mark, '2026-12-10T08:00:00Z', '最新的編輯時間，不是最後一則的');
+  assert.equal(cacheProblem(data, 'acme/app', NOW), null, '寫出去的快取下次接得上');
+});
+
+test('⑨快取能用：從「最新編輯時間－10 分鐘」問起；編輯過的就地換、新的接後面、比較舊的不蓋新的；整個重抓時間不變', () => {
+  const cache = { v: 1, project: 'acme/app', fullAt: NOW - 60 * 60 * 1000, mark: '2026-12-14T10:00:00Z',
+    comments: [srow('a', '2026-12-01T00:00:00Z'), srow('b', '2026-12-14T10:00:00Z', '新'), srow('c', '2026-12-05T00:00:00Z')] };
+  const since = new Date(Date.parse(cache.mark) - SINCE_OVERLAP_MS).toISOString().replace(/\.\d{3}Z$/u, 'Z');
+  assert.equal(since, '2026-12-14T09:50:00Z');
+  const fake = sinceFake({ [since]: [[srow('a', '2026-12-14T11:00:00Z', '改過'), srow('b', '2026-12-14T09:55:00Z', '舊的副本'), srow('d', '2026-12-14T11:30:00Z')], []] });
+  const st = memStore(cache);
+  const got = askAllComments({ settings: sinceSettings(), platform: fake, sleep: () => {}, store: st, now: () => NOW });
+  assert.deepEqual(got.map((x) => [x.id, x.body]), [['a', '改過'], ['b', '新'], ['c', '內文'], ['d', '內文']]);
+  assert.deepEqual(fake.asked.map((x) => x[1]), [since, since], '只從接著抓的點問，不從 1970');
+  const data = st.writes[0][1];
+  assert.equal(data.fullAt, cache.fullAt, '只抓有變的不算整個重抓');
+  assert.equal(data.mark, '2026-12-14T11:30:00Z');
+});
+
+test('⑨快取不能用（滿一天、別的倉庫、版本不對、時間在未來、形狀壞、重複、沒有清單）＝整個從 1970 重抓', () => {
+  const good = { v: 1, project: 'acme/app', fullAt: NOW - 1000, mark: '2026-12-14T10:00:00Z', comments: [srow('a', '2026-12-14T10:00:00Z')] };
+  assert.equal(cacheProblem(good, 'acme/app', NOW), null, '對照組：這份能用');
+  const bads = {
+    滿一天: { ...good, fullAt: NOW - FULL_REFRESH_MS },
+    別的倉庫: { ...good, project: 'acme/other' },
+    版本不對: { ...good, v: 2 },
+    時間在未來: { ...good, fullAt: NOW + 1 },
+    接著抓的點讀不出: { ...good, mark: '昨天' },
+    形狀壞: { ...good, comments: [{ ...srow('a', '2026-12-14T10:00:00Z'), extra: 1 }] },
+    編輯時間讀不出: { ...good, comments: [srow('a', '不是時間')] },
+    重複: { ...good, comments: [srow('a', '2026-12-14T10:00:00Z'), srow('a', '2026-12-14T10:00:00Z')] },
+    沒有清單: { ...good, comments: null },
+    不是物件: [],
+  };
+  for (const [what, cache] of Object.entries(bads)) {
+    assert.ok(cacheProblem(cache, 'acme/app', NOW), `${what}：要判不能用`);
+    const fake = sinceFake({ [SINCE_EPOCH]: [[srow('z', '2026-12-14T11:00:00Z')], []] });
+    const st = { read: () => cache, write(p, d) { this.saved = d; } };
+    const got = askAllComments({ settings: sinceSettings(), platform: fake, sleep: () => {}, store: st, now: () => NOW });
+    assert.deepEqual(got.map((x) => x.id), ['z'], `${what}：舊快取的內容不可以混進來`);
+    assert.equal(st.saved.fullAt, NOW, `${what}：算整個重抓`);
+  }
+  const throwingRead = { read() { throw new Error('讀不到'); }, write() {} };
+  assert.deepEqual(askAllComments({ settings: sinceSettings(), platform: sinceFake({ [SINCE_EPOCH]: [[srow('z', '2026-12-14T11:00:00Z')]] }), sleep: () => {}, store: throwingRead, now: () => NOW }).map((x) => x.id), ['z'], '讀快取丟錯＝當沒有快取');
+});
+
+test('⑨抓不到或編輯時間讀不出＝丟錯而且不寫快取；快取寫不進去照樣回答案', () => {
+  const cache = { v: 1, project: 'acme/app', fullAt: NOW - 1000, mark: '2026-12-14T10:00:00Z', comments: [srow('a', '2026-12-14T10:00:00Z')] };
+  const since = '2026-12-14T09:50:00Z';
+  const st = memStore(cache);
+  const slept = [];
+  const down = sinceFake({ [since]: [() => { throw new PlatformError('動作「allCommentsSincePage」的指令退了 1：連線中斷', { transient: true }); }] });
+  assert.throws(() => askAllComments({ settings: sinceSettings(), platform: down, sleep: (ms) => slept.push(ms), store: st, now: () => NOW }),
+    (e) => e instanceof PlatformError && e.message.includes('第 1 頁試了'));
+  assert.deepEqual(slept, RETRY_WAITS_MS, '照樣一頁重問幾次');
+  const badTime = sinceFake({ [since]: [[srow('b', '2026-12-14')], []] });
+  assert.throws(() => askAllComments({ settings: sinceSettings(), platform: badTime, sleep: () => {}, store: st, now: () => NOW }), /編輯時間讀不出來/u);
+  assert.equal(st.writes.length, 0, '兩次都沒寫快取');
+  const full = memStore(cache, { failWrite: true });
+  const got = askAllComments({ settings: sinceSettings(), platform: sinceFake({ [since]: [[srow('b', '2026-12-14T11:00:00Z')], []] }), sleep: () => {}, store: full, now: () => NOW });
+  assert.deepEqual(got.map((x) => x.id), ['a', 'b']);
+});
+
+test('⑨一頁一頁問帶固定參數：since 每一頁都一樣、頁碼由這裡數；參數給錯＝丟錯', () => {
+  const asked = [];
+  const got = askEveryPage('allCommentsSincePage', { settings: {}, ask: (op, args) => { asked.push(args); return args.page === '1' ? [srow('a', '2026-12-14T10:00:00Z')] : []; }, sleep: () => {}, args: { since: SINCE_EPOCH } });
+  assert.deepEqual(got.map((x) => x.id), ['a']);
+  assert.deepEqual(asked, [{ since: SINCE_EPOCH, page: '1' }, { since: SINCE_EPOCH, page: '2' }]);
+  for (const args of [{}, { since: SINCE_EPOCH, page: '3' }, { since: SINCE_EPOCH, other: 'x' }]) {
+    assert.throws(() => askEveryPage('allCommentsSincePage', { settings: {}, ask: () => [], sleep: () => {}, args }), /要給的參數是 since/u, JSON.stringify(args));
+  }
+  assert.throws(() => askEveryPage('allCommentsPage', { settings: {}, ask: () => [], sleep: () => {}, args: { since: SINCE_EPOCH } }), /要給的參數是 （沒有）/u);
+});
+
+test('⑨檔案快取：來回一趟一樣；倉庫名的斜線不變成子資料夾；不留暫存檔；沒有檔＝null', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'comment-cache-'));
+  try {
+    const opts = { env: { XDG_CACHE_HOME: dir }, home: '/不該用到' };
+    const file = commentCacheFile('acme/app', opts);
+    assert.equal(path.dirname(file), path.join(dir, 'ai-collab-kit', 'comments'));
+    assert.equal(path.basename(file), 'acme%2Fapp.json');
+    assert.equal(commentCacheFile('acme/app', { env: { XDG_CACHE_HOME: '相對路徑' }, home: dir }), path.join(dir, '.cache', 'ai-collab-kit', 'comments', 'acme%2Fapp.json'), '相對路徑的 XDG_CACHE_HOME 不採用');
+    const st = fileCommentStore(opts);
+    assert.equal(st.read('acme/app'), null);
+    const data = { v: 1, project: 'acme/app', fullAt: NOW, mark: '2026-12-14T10:00:00Z', comments: [srow('a', '2026-12-14T10:00:00Z')] };
+    st.write('acme/app', data);
+    assert.deepEqual(st.read('acme/app'), data);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['acme%2Fapp.json'], '不留暫存檔');
+    fs.writeFileSync(file, '{壞掉');
+    assert.equal(st.read('acme/app'), null, '不是 JSON＝null');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(typeof askChangedSince, 'function');
 });

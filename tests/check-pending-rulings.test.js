@@ -9,6 +9,7 @@
 //   ⑤判斷跟清單工具是同一份：同一批留言，閘擋下的題＝清單工具列在「還沒回」裡、掛在本支的那幾題；
 //   ⑥平台問不到、裁示者沒填、沒給編號、有留言時間讀不出＝退 2，**不是退 0**；平台以外的錯照樣炸出去；
 //   ⑦真的跑一遍指令（空白設定的複本）：退 2 不放行；
+//   ⑨再登記 allCommentsSincePage、又給了快取：只抓有變的；快取裡的題沒回照樣擋，新抓到的裁示配得上快取裡的題；
 //   ⑧專案登記了 allCommentsPage 就一頁一頁問、不問 allComments（問在第 1 頁、裁在第 2 頁照樣配得上）；某一頁試滿還抓不到＝退 2、說是第幾頁；
 //     假平台那一頁什麼都沒回也退 2，不會一直問下去。
 // ⚠️ 守不到的：形狀寫壞的 ❓ 不算問；對話裡問了、沒貼 ❓ 的看不見；已裁是推導；留言有沒有給齊（一次抓完時分頁是登記指令的責任；一頁一頁問時守不到的見 platform.js 的 askEveryPage）。
@@ -248,4 +249,26 @@ test('⑧登記了 allCommentsPage：一頁一頁問到空頁、不問 allCommen
   assert.equal(none.code, 2, none.lines.join('\n'));
   assert.match(none.lines.join('\n'), /^待裁閘：問不到平台（第 1 頁的答案不是一個陣列）/u);
   assert.equal(calls, 1, '那一頁只問一次');
+});
+
+test('⑨登記了 allCommentsSincePage 又給了快取：只抓有變的；快取裡有問、新抓到的頁沒有裁＝照樣擋', () => {
+  const ops = { allCommentsPage: ['假的指令', '{page}'], allCommentsSincePage: ['假的指令', '{since}', '{page}'] };
+  const since = { ...settings, platform: { ...(settings.platform || {}), project: 'acme/app', operations: ops } };
+  const q = { ...ask('快取裡的題'), updatedAt: '2026-12-14T10:00:00Z' };
+  const now = Date.parse('2026-12-14T12:00:00Z');
+  const store = () => ({ data: { v: 1, project: 'acme/app', fullAt: now - 1000, mark: q.updatedAt, comments: [q] }, read() { return this.data; }, write(p, d) { this.data = d; } });
+  const platformWith = (newer) => ({
+    asked: [],
+    ask(op, args) {
+      this.asked.push(op);
+      if (op === 'change') return { id: args.change, headSha: 'abc' };
+      if (op !== 'allCommentsSincePage') throw new Error(`不該問 ${op}`);
+      return args.page === '1' ? newer : [];
+    },
+  });
+  const nothingNew = platformWith([]);
+  assert.equal(gateRun('7', { settings: since, platform: nothingNew, sleep: () => {}, store: store() }).code, 1, '快取裡的題沒回就擋');
+  assert.deepEqual(nothingNew.asked, ['change', 'allCommentsSincePage'], '只問有變的那一頁');
+  const answered = platformWith([{ ...ruling(q.id, { change: '9' }), updatedAt: '2026-12-14T11:00:00Z' }]);
+  assert.equal(gateRun('7', { settings: since, platform: answered, sleep: () => {}, store: store() }).code, 0, '新抓到的裁示配得上快取裡的題');
 });
