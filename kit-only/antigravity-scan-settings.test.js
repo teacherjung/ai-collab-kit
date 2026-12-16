@@ -91,8 +91,8 @@ test('Antigravity 正式複審：複審指令刻意未設定，送審產生器�
   }
 });
 
-test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱、查專用登入，點火只跑掃描那一份並通過收件核驗', SKIP, async () => {
-  const { checkSeats, probeSeats } = require('../tools/preflight.js');
+test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱、查專用登入', SKIP, () => {
+  const { checkSeats } = require('../tools/preflight.js');
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-preflight-home-')));
   try {
     const agyBin = path.join(home, reviewLaunch.AGY_BIN_REL);
@@ -112,24 +112,6 @@ test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱�
     assert.equal(seatOf(after).binPath, agyBin, '查的是隔離執行器會起的那一支 agy');
     assert.match(after.lines.join('\n'), /Antigravity[^\n]*箱子專用登入就緒/u);
 
-    const ran = [];
-    const res = await probeSeats(settings, {
-      ...opts,
-      seatFilter: 'Antigravity',
-      spawnSyncImpl: (_bin, args) => {
-        const cmd = args[1];
-        ran.push(cmd);
-        const outFile = /--out\s+(\S+)/u.exec(cmd)[1];
-        const promptFile = /--prompt-file\s+(\S+)/u.exec(cmd)[1];
-        // 假的執行器：照點火提示原樣輸出（提示第一行是說明，第二行起是要原樣輸出的內容）
-        fs.writeFileSync(outFile, fs.readFileSync(promptFile, 'utf8').split('\n').slice(1).join('\n'));
-        return { status: 0, stdout: '', stderr: '' };
-      },
-    });
-    assert.equal(ran.length, 1, '只跑掃描那一份，不先跑複審');
-    assert.match(ran[0], /^node tools\/review-launch\.js --agy-exec --mode scan /u);
-    assert.equal(res.probes[0].ok, true, res.lines.join('\n'));
-    assert.match(res.lines.join('\n'), /Antigravity[^\n]*🟢 點火通過[^\n]*prepareScan/u);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

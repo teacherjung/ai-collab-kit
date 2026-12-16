@@ -90,3 +90,4 @@ R6 修補的完整檢查曾在持管線後代題的 `groupEmpty` 斷言失敗；
 - 理由：套件待辦「Grok 有界子程序」那一條 12/12 的量測——群組裡只剩還沒被回收的殭屍時，訊號 0、SIGTERM、SIGKILL 都回 `EPERM`，回收後三種都回 `ESRCH`。舊判法一探到 `EPERM` 就當場判不明，機器忙時會把已經收掉、只是還沒回收的群組判成收尾失敗。
 - 探到 `EPERM` 的那一輪不送訊號；`runProbeCommand` 同時追蹤幾組時，探到 `EPERM` 的那一組不擋另一組活著的照送。收尾期限（`GROK_CLEANUP_MS` 十秒、`runProbeCommand` 預設三秒）與診斷欄位的白名單都沒改，期限到了還是 `EPERM` 的，診斷記成 `unknown`。
 - 本段不涵蓋：Linux 上殭屍怎麼回沒量；雲端檢查綠不算這一段的證據，證據是注入 `EPERM` 的考題（`tests/review-launch.test.js` 與 `tests/preflight.test.js` 裡題名含「kill 回 EPERM」的）與本機量測（記在 `BACKLOG.md`「Grok 有界子程序」那一條）。
+- 後話（2026-12）：開工體檢的點火試跑 `--probe` 拿掉了，`tools/preflight.js` 的 `runProbeCommand` 與 `tests/preflight.test.js` 裡題名含「kill 回 EPERM」的那一題跟著不在；本段講它們的字是當時的紀錄，現在這個判法只剩 `runGrokChild` 那一處（Antigravity 的隔離執行也經它起子程序）與 `tests/review-launch.test.js` 的考題。
