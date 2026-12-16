@@ -40,7 +40,7 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
     ['owner-only', 'William', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
     ['owner-delegated', 'Fable', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
   ]);
-  assert.deepEqual(s.defaultDivision, { implementer: 'Gemini', reviewer: 'Codex' });
+  assert.deepEqual(s.defaultDivision, { implementer: 'Claude', reviewer: 'Codex' });
   assert.equal(s.platform.name, 'GitHub');
   assert.equal(s.platform.project, 'teacherjung/ai-collab-kit');
   assert.deepEqual(s.platform.clearEnv, ['GH_REPO', 'GH_HOST']);

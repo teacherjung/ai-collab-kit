@@ -360,6 +360,7 @@ test('⑤⑥stash 列出日期與說明；預設只印幾個，--list 才印整�
     assert.equal(clean.code, 0);
     assert.match(clean.lines[0], /^整理清單｜主幹 origin\/main｜只列不刪：已合併或上游已刪的分支 0、沒人用的工作樹 0、暫存資料夾的舊審查樹 0（超過 1 天沒改）、stash 0｜列出來的是候選，刪之前照專案的刪除授權再核一次$/u);
     assert.ok(!clean.lines.some((l) => l.includes('--list')), '什麼都沒有就不提示加 --list');
+    assert.equal(clean.lines[clean.lines.length - 1], '要刪任何一樣，照專案自己的刪除授權（指示檔的常設指示）另外動手；沒有另外授權就先列給擁有者看、他點頭再動。這支不刪、不排程。', '最後一行指向專案自己的刪除授權，不寫死哪個代裁者');
     fs.writeFileSync(path.join(r.dir, 'a.txt'), 'stashed\n');
     r.g('stash', 'push', '-q', '-m', '暫放 先收起來');
     const counted = run({ settings: SETTINGS, cwd: r.dir, argv: ['--tmp', empty] });
