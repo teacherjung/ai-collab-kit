@@ -358,7 +358,7 @@ test('⑤⑥stash 列出日期與說明；預設只印幾個，--list 才印整�
   try {
     const clean = run({ settings: SETTINGS, cwd: r.dir, argv: ['--tmp', empty] });
     assert.equal(clean.code, 0);
-    assert.match(clean.lines[0], /^整理清單｜主幹 origin\/main｜只列不刪：已合併或上游已刪的分支 0、沒人用的工作樹 0、暫存資料夾的舊審查樹 0（超過 1 天沒改）、stash 0｜列出來的是候選，刪之前擁有者再看一眼$/u);
+    assert.match(clean.lines[0], /^整理清單｜主幹 origin\/main｜只列不刪：已合併或上游已刪的分支 0、沒人用的工作樹 0、暫存資料夾的舊審查樹 0（超過 1 天沒改）、stash 0｜列出來的是候選，刪之前照專案的刪除授權再核一次$/u);
     assert.ok(!clean.lines.some((l) => l.includes('--list')), '什麼都沒有就不提示加 --list');
     fs.writeFileSync(path.join(r.dir, 'a.txt'), 'stashed\n');
     r.g('stash', 'push', '-q', '-m', '暫放 先收起來');
@@ -409,7 +409,7 @@ test('⑥c上一層資料夾進不去：有沒提交內容的工作樹不當成�
       assert.deepEqual(res.worktrees, [], `上一層 ${mode.toString(8)}：工作樹那一類不該列`);
       assert.deepEqual(res.tmp, [], `上一層 ${mode.toString(8)}：暫存那一類不該列`);
       assert.ok(res.unsure.length > 0, `上一層 ${mode.toString(8)}：要記進判斷不了`);
-      assert.match(res.lines[0], /；判斷不了、沒列 \d+｜列出來的是候選，刪之前擁有者再看一眼$/u, '第一行要說有幾個判斷不了');
+      assert.match(res.lines[0], /；判斷不了、沒列 \d+｜列出來的是候選，刪之前照專案的刪除授權再核一次$/u, '第一行要說有幾個判斷不了');
       assert.ok(res.lines.some((l) => l.startsWith('  ・判斷不了、沒列 ')), '--list 要印出是哪些');
     }
     assert.equal(fs.readFileSync(path.join(parent, 'tree', 'a.txt'), 'utf8'), 'UNIQUE_UNCOMMITTED_R3\n', '沒提交的內容逐字還在');
