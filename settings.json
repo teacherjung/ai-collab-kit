@@ -29,15 +29,54 @@
    "role": "AI 戊",
    "id": "Antigravity",
    "account": "teacherjung"
+  },
+  {
+   "role": "一般裁示代理（Fable 5.2 最高推理 claude-fable-5-2／max；擁有者 2026-12-16 裁示套件照理財 11/30、12/08 兩則辦理）；另管 owner-delegated 路由的三類：個資公開（B5 本人個人狀況除外）、刪除、讓檢查變鬆；錢與禁區、A5 本人點頭、要本人親眼看的驗收與 G2 疑似破口除外",
+   "id": "Fable",
+   "account": "teacherjung"
   }
  ],
  "accountRule": "只採計登記在參與者表裡的貼文帳號貼的 ❓／⚖️／🚫；沒登記的帳號貼的不採計為有效留痕——它貼的 ❓ 不入待裁，它貼的 ⚖️／🚫 不能替已採計的問題收口（原題繼續待裁），形狀合規的會另列成疑似。⚖️ 另外要由裁示者那一位的帳號貼。結論閘只認識別值、不認帳號。多方共用同一個帳號時，機器分不出是誰親自貼的——那是這套機制的邊界，不是保證。",
  "identityDomain": "現階段只准純拉丁字母：結論標頭的正則只收 A 到 Z 的字母，協作欄位閘收得寬，兩道機器值域不同——要放寬就得標頭與欄位閘整族一起改。",
  "defaultDivision": {
-  "implementer": "Gemini",
+  "implementer": "Claude",
   "reviewer": "Codex"
  },
  "owner": "William",
+ "rulingAssignments": [
+  {
+   "id": "default",
+   "decider": "William",
+   "scope": "舊制預設裁示期間（擁有者本人直接裁示；套件在 2026-12-16 登記指派表之前沒有登記代裁者，期間的 Fable 代裁以「⚖️ William 裁示（Fable 代裁）」留痕）",
+   "source": "https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059",
+   "from": null,
+   "until": "2026-12-16T09:38:22Z"
+  },
+  {
+   "id": "default",
+   "decider": "Fable",
+   "scope": "一般裁示代理（Fable 5.2 最高推理 claude-fable-5-2／max；錢與禁區 B1〜B3、A5 本人點頭、要本人親眼看的驗收、B5 本人個人狀況要不要公開與 G2 疑似破口不在此路由，走 owner-only）",
+   "source": "https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059",
+   "from": "2026-12-16T09:38:22Z",
+   "until": null
+  },
+  {
+   "id": "owner-only",
+   "decider": "William",
+   "scope": "本人保留事項專用路由（錢與禁區 B1〜B3、B5 本人個人狀況要不要公開（判不出算不算＝算）、A5 本人點頭、要本人親眼看的驗收、G2 疑似破口；一律只認擁有者 William 本人裁示，任何代裁不可收口）",
+   "source": "https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059",
+   "from": "2026-12-16T09:38:22Z",
+   "until": null
+  },
+  {
+   "id": "owner-delegated",
+   "decider": "Fable",
+   "scope": "原屬本人保留、本人 2026-12-08 選 c 交給代裁（2026-12-16 裁示套件照辦）的三類：個人資料要不要公開（B5 本人個人狀況除外）、刪除、讓檢查變鬆（放寬、關掉或豁免閘、弱化考題通過條件、關掉重開 PR 以脫離閘的阻擋；不及於 B 節絕對邊界與 A2 唯一不變量本身）；照 Fable 5.2 最高推理的建議做，做完在回報告訴本人；會永久刪掉、救不回來的，Claude 動手前另依自身安全規定先跟本人確認；錢與禁區、A5 本人點頭、要本人親眼看的驗收與 G2 疑似破口不在此路由",
+   "source": "https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059",
+   "from": "2026-12-16T09:38:22Z",
+   "until": null
+  }
+ ],
  "sources": [
   {
    "tool": "本機 codex CLI 起的審查 session",

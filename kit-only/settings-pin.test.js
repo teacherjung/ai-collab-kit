@@ -31,8 +31,16 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
     ['AI 丙', 'Grok', 'teacherjung'],
     ['AI 丁', 'Gemini', 'teacherjung'],
     ['AI 戊', 'Antigravity', 'teacherjung'],
+    ['一般裁示代理（Fable 5.2 最高推理 claude-fable-5-2／max；擁有者 2026-12-16 裁示套件照理財 11/30、12/08 兩則辦理）；另管 owner-delegated 路由的三類：個資公開（B5 本人個人狀況除外）、刪除、讓檢查變鬆；錢與禁區、A5 本人點頭、要本人親眼看的驗收與 G2 疑似破口除外', 'Fable', 'teacherjung'],
   ]);
-  assert.deepEqual(s.defaultDivision, { implementer: 'Gemini', reviewer: 'Codex' });
+  // 2026-12-16 #155：擁有者裁示套件照理財 11/30、12/08 辦理，登記 Fable 與指派表（來源都是 #155 的 ⚖️）
+  assert.deepEqual(s.rulingAssignments.map((a) => [a.id, a.decider, a.from, a.until, a.source]), [
+    ['default', 'William', null, '2026-12-16T09:38:22Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
+    ['default', 'Fable', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
+    ['owner-only', 'William', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
+    ['owner-delegated', 'Fable', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
+  ]);
+  assert.deepEqual(s.defaultDivision, { implementer: 'Claude', reviewer: 'Codex' });
   assert.equal(s.platform.name, 'GitHub');
   assert.equal(s.platform.project, 'teacherjung/ai-collab-kit');
   assert.deepEqual(s.platform.clearEnv, ['GH_REPO', 'GH_HOST']);
