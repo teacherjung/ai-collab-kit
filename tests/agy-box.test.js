@@ -556,6 +556,17 @@ test('⑨只用凍結副本：沒給執行檔時找 --agy-version 那一版的�
   assert.match(linked.lines[0], /凍結的 agy 1\.5\.29 副本不是一般檔案/u, '連回會自己更新的那一份等於沒凍結');
   assert.equal(probed, false, '兩種都在建箱之前就拒絕');
   assert.equal(fs.existsSync(outFile), false);
+  // 正常的凍結檔（內容跟會自己更新的那一份不同）：要複製進箱、走到版本檢查；複製進去的是凍結那一份的確切內容（#159 r1 R2）
+  fs.rmSync(pinned);
+  fs.writeFileSync(pinned, '#!/bin/sh\necho PINNED-FIXTURE\n', { mode: 0o555 });
+  fs.writeFileSync(live, '#!/bin/sh\necho LIVE-FIXTURE\n', { mode: 0o755 });
+  let copied = null;
+  const normal = await rl.runAgyExec(args, { ...deps, versionFn: ({ boxAgyBin }) => { copied = fs.readFileSync(boxAgyBin, 'utf8'); return '9.9.9'; } });
+  assert.equal(probed, true, '正常凍結檔要走到建箱與預檢');
+  assert.equal(copied, '#!/bin/sh\necho PINNED-FIXTURE\n', '箱裡的是凍結那一份，不是會自己更新的那一份');
+  assert.equal(normal.code, 2);
+  assert.match(normal.lines[0], /版本 9\.9\.9 跟設定登記、量過的 1\.5\.29 不同/u, '走到了版本檢查（這裡刻意讓版本不同，停在啟動之前）');
+  assert.deepEqual(fs.readdirSync(work).filter((n) => n.startsWith('ack-agy-box-')), [], '箱子要刪掉');
 });
 
 test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束、退非零、沒有輸出', async () => {

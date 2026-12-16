@@ -494,6 +494,31 @@ test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只�
     { bin: 'agy', usesGrokExec: false, usesAgyExec: true, agyVersion: '1.2.3' },
     '帶 --agy-version 的要取出版本：體檢查的是那一版的凍結副本',
   );
+  {
+    // 凍結副本末段是符號連結：執行器會拒絕，體檢也不能說就緒（#159 r1 R1）
+    const h = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-agy-link-')));
+    try {
+      const real = path.join(h, 'real-agy');
+      fs.writeFileSync(real, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+      const pinnedLink = agyPinnedBin('1.2.3', h);
+      fs.mkdirSync(path.dirname(pinnedLink), { recursive: true });
+      fs.symlinkSync(real, pinnedLink);
+      const loginF = path.join(h, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
+      fs.mkdirSync(path.dirname(loginF), { recursive: true });
+      fs.writeFileSync(loginF, 'synthetic', { mode: 0o600 });
+      const cmd = 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3';
+      const st = {
+        participants: [{ role: '裁示者（人）', id: 'Boss', account: 'boss' }, { role: 'AI', id: 'Delta', account: 'ai' }],
+        defaultDivision: { implementer: 'Boss', reviewer: 'Boss' },
+        reviewers: [{ participant: 'Delta', strongest: 'm', second: '未設定', maxEffort: 'high', autoMode: '不開', source: 'Delta CLI', command: '未設定', scanCommand: cmd }],
+        scanner: { participant: 'Delta', tool: 'Delta CLI', source: 'Delta CLI', strongest: 'm', maxEffort: 'high', command: cmd },
+      };
+      const linked = checkSeats(st, { env: { PATH: '/usr/bin:/bin' }, homedir: h });
+      assert.equal(linked.seats.find((x) => x.participant === 'Delta').ok, false, linked.lines.join('\n'));
+    } finally {
+      fs.rmSync(h, { recursive: true, force: true });
+    }
+  }
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-agy-')));
   try {
     const agyBin = agyPinnedBin('1.2.3', home);

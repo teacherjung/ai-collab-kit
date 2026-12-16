@@ -273,6 +273,13 @@ function checkSeats(settings = {}, {
       results.push({ participant: seat.participant, bin: null, binPath: null, usesGrokExec, authReady: null, ok: false });
       continue;
     }
+    // agy 凍結副本跟執行器同一判準：末段是符號連結就算沒有（連回會自己更新的那一份等於沒凍結）
+    const agyAwareFixed = (bin, isAgy) => {
+      if (isAgy) {
+        try { if (!fsImpl.lstatSync(bin).isFile()) return null; } catch { return null; }
+      }
+      return defaultWhich(bin, { env, homedir, fsImpl });
+    };
     const checkTargets = [];
     const seenTargetKeys = new Set();
     for (const s of specs) {
@@ -285,7 +292,7 @@ function checkSeats(settings = {}, {
       checkTargets.push({
         label: fixedBin || s.bin,
         displayBin: s.bin,
-        path: fixedBin ? defaultWhich(fixedBin, { env, homedir, fsImpl }) : resolveBin(s.bin),
+        path: fixedBin ? agyAwareFixed(fixedBin, s.usesAgyExec) : resolveBin(s.bin),
       });
     }
     const missingBins = checkTargets.filter((r) => !r.path).map((r) => r.label);
