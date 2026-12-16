@@ -525,6 +525,39 @@ test('⑨不啟動的幾種情況：版本不符、預檢不過、登入檔不�
   }
 });
 
+test('⑨只用凍結副本：沒給執行檔時找 --agy-version 那一版的凍結副本；不在、是符號連結都不啟動，不改用會自己更新的那一份（擁有者 2026-12-17）', async () => {
+  const home = tmp('agy-box-pinned-home-');
+  assert.equal(rl.agyPinnedBin('1.5.29', home), path.join(home, '.local', 'share', 'ai-collab-kit', 'agy-pinned', '1.5.29', 'agy'));
+  // 會自己更新的那一份在，凍結副本不在：照樣拒絕
+  const live = path.join(home, rl.AGY_BIN_REL);
+  fs.mkdirSync(path.dirname(live), { recursive: true });
+  fs.writeFileSync(live, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+  const work = tmp('agy-box-pinned-run-');
+  const loginHome = path.join(work, 'login');
+  fs.mkdirSync(path.join(loginHome, '.gemini', 'antigravity-cli'), { recursive: true });
+  fs.writeFileSync(path.join(loginHome, rl.AGY_TOKEN_REL), FAKE.file, { mode: 0o600 });
+  const r = repo();
+  const scanDir = path.join(work, 'scan');
+  fs.mkdirSync(scanDir);
+  const promptFile = path.join(scanDir, 'prompt.md');
+  fs.writeFileSync(promptFile, '請掃描\n');
+  const outFile = path.join(scanDir, 'output.log');
+  const args = ['--mode', 'scan', '--cwd', r.dir, '--model', 'm', '--reasoning-effort', 'xhigh', '--prompt-file', promptFile, '--out', outFile, '--agy-version', '1.5.29'];
+  let probed = false;
+  const deps = { homedir: home, loginHome, tmpRoot: work, probeFn: () => { probed = true; return { ok: true }; } };
+  const missing = await rl.runAgyExec(args, deps);
+  assert.equal(missing.code, 2);
+  assert.match(missing.lines[0], /找不到凍結的 agy 1\.5\.29 副本/u);
+  const pinned = rl.agyPinnedBin('1.5.29', home);
+  fs.mkdirSync(path.dirname(pinned), { recursive: true });
+  fs.symlinkSync(live, pinned);
+  const linked = await rl.runAgyExec(args, deps);
+  assert.equal(linked.code, 2);
+  assert.match(linked.lines[0], /凍結的 agy 1\.5\.29 副本不是一般檔案/u, '連回會自己更新的那一份等於沒凍結');
+  assert.equal(probed, false, '兩種都在建箱之前就拒絕');
+  assert.equal(fs.existsSync(outFile), false);
+});
+
 test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束、退非零、沒有輸出', async () => {
   let outsideLogin = null;
   const otherShape = ['GOCSPX', '-', 'Qq1Ww2Ee3Rr4Tt5Yy6Uu7'].join('');

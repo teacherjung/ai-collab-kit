@@ -74,7 +74,7 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.ok(s.scanner.tool.includes('node tools/review-launch.js --scan <編號>'), '掃描入口統一為 review-launch.js --scan');
   assert.equal(
     s.scanner.command,
-    'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.5.30',
+    'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.5.32',
     '預設掃描指令走 --agy-exec 隔離箱（擁有者 2026-12-09 選 a）；--agy-version 是實測過的那一版',
   );
   const grokRev = s.reviewers.find((r) => r.participant === 'Grok');

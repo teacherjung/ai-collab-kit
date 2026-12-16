@@ -484,14 +484,19 @@ test('⑥ C1 開啟支數提醒（checkOpenChanges）：0／1／2 支與平台�
 });
 
 test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只驗一般檔案、不讀內容）；只做掃描的那一列不收複審', () => {
-  const { AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
+  const { agyPinnedBin, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
   assert.deepEqual(
     extractCommandSpec('node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --out {outFile}'),
     { bin: 'agy', usesGrokExec: false, usesAgyExec: true },
   );
+  assert.deepEqual(
+    extractCommandSpec('node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --out {outFile} --agy-version 1.2.3'),
+    { bin: 'agy', usesGrokExec: false, usesAgyExec: true, agyVersion: '1.2.3' },
+    '帶 --agy-version 的要取出版本：體檢查的是那一版的凍結副本',
+  );
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-agy-')));
   try {
-    const agyBin = path.join(home, AGY_BIN_REL);
+    const agyBin = agyPinnedBin('1.2.3', home);
     const loginFile = path.join(home, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
     fs.mkdirSync(path.dirname(agyBin), { recursive: true });
     fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
@@ -582,10 +587,10 @@ test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只�
 });
 
 test('只做掃描的座位不靠「現在是不是預設掃描者」認：它是預設、換成別人、兩種停掃寫法，座位都在、查的是隔離箱與專用登入；停掃不多列一個叫「無」的座位（理財 FIN-076）', () => {
-  const { AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
+  const { agyPinnedBin, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-scan-only-')));
   try {
-    const agyBin = path.join(home, AGY_BIN_REL);
+    const agyBin = agyPinnedBin('1.2.3', home);
     const loginFile = path.join(home, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
     fs.mkdirSync(path.dirname(agyBin), { recursive: true });
     fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
