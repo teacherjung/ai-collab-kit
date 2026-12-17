@@ -3392,7 +3392,7 @@ async function startGrokRelay({ realBearer, dummyBearer, upstreamHost = GROK_UPS
       if (closePromise) return closePromise;
       closePromise = new Promise((resolve, reject) => {
         isClosed = true;
-        const timer = setTimeout(() => reject(new Error('relay cleanup timeout')), GROK_CLEANUP_MS);
+        const timer = setTimeout(() => reject(new Error('relay cleanup timeout')), BOX_CLEANUP_MS);
         try {
           for (const s of sockets) s.destroy();
           for (const r of upReqs) r.destroy();
@@ -3631,11 +3631,11 @@ function materializeIsolatedGitRepo(srcTree, destTree, { rootRepo = null, baseSh
   return targetHead;
 }
 
-const GROK_WALL_MS = 60 * 60 * 1000;
-const GROK_CLEANUP_MS = 10000;
+const BOX_WALL_MS = 60 * 60 * 1000;
+const BOX_CLEANUP_MS = 10000;
 
 // 診斷不可序列化子程序回覆：只投影內容無關的觀測欄位。
-function grokDiagnostic(value = {}) {
+function boxDiagnostic(value = {}) {
   const triggers = ['record_failed', 'spawn_failed', 'child_exit', 'deadline', 'cancelled', 'relay_problem'];
   const vetoes = ['none', 'deadline', 'cancelled', 'relay_problem'];
   const states = ['empty', 'alive', 'unknown'];
@@ -3652,14 +3652,14 @@ function grokDiagnostic(value = {}) {
 }
 
 // exit 與 close 分開：後代可持有管線，不能用 close 當作開始收尾的條件。
-async function runGrokChild(command, args, options, deps = {}) {
-  const wallMs = deps.wallMs ?? GROK_WALL_MS;
-  const cleanupMs = deps.cleanupMs ?? GROK_CLEANUP_MS;
+async function runBoxChild(command, args, options, deps = {}) {
+  const wallMs = deps.wallMs ?? BOX_WALL_MS;
+  const cleanupMs = deps.cleanupMs ?? BOX_CLEANUP_MS;
   const kill = deps.kill || process.kill.bind(process);
   const startedAt = Date.now();
   const deadline = startedAt + wallMs;
   const beforeSpawn = trigger => ({ status: 2, stdout: '', groupEmpty: true, startedAt, deadline,
-    diagnostic: grokDiagnostic({ trigger, vetoTrigger: trigger === 'cancelled' ? 'cancelled' : 'none', groupState: 'empty', pipesClosed: true, cleanupFailed: false, elapsedMs: Math.max(0, Date.now() - startedAt) }) });
+    diagnostic: boxDiagnostic({ trigger, vetoTrigger: trigger === 'cancelled' ? 'cancelled' : 'none', groupState: 'empty', pipesClosed: true, cleanupFailed: false, elapsedMs: Math.max(0, Date.now() - startedAt) }) });
   if (deps.signal?.aborted) return beforeSpawn('cancelled');
   try { deps.onStart?.({ startedAt, deadline, wallMs, cleanupMs }); }
   catch { return beforeSpawn('record_failed'); }
@@ -3762,7 +3762,7 @@ async function runGrokChild(command, args, options, deps = {}) {
     child.stderr?.destroy();
     child.unref();
     settle({ status: invalid || status === null ? 2 : status, stdout, stderr, pid, groupEmpty, startedAt, deadline,
-      diagnostic: grokDiagnostic({ trigger, vetoTrigger: vetoTrigger ?? 'none', childExitCode, childSignalled, groupState: state, pipesClosed: closed, cleanupFailed, elapsedMs: Math.max(0, Date.now() - startedAt) }) });
+      diagnostic: boxDiagnostic({ trigger, vetoTrigger: vetoTrigger ?? 'none', childExitCode, childSignalled, groupState: state, pipesClosed: closed, cleanupFailed, elapsedMs: Math.max(0, Date.now() - startedAt) }) });
   }
   function cancel(reason) {
     const observed = typeof reason === 'string' && !['SIGINT', 'SIGTERM'].includes(reason) ? reason : 'cancelled';
@@ -4040,7 +4040,7 @@ async function runGrokExec(argv, deps = {}) {
         grokArgs,
         env: childEnv,
       })
-      : await runGrokChild(sandboxExec, [
+      : await runBoxChild(sandboxExec, [
           '-p', profile,
           '-D', `SCAN_DIR=${boxDir}`,
           '-D', `RELAY_PORT=${relay.port}`,
@@ -4059,7 +4059,7 @@ async function runGrokExec(argv, deps = {}) {
         });
 
     if (runResult.status !== 0) {
-      return { code: 2, lines: [`送審產生器（Grok 隔離執行）：Grok 退 ${runResult.status}——未寫出結果。`, `執行觀測：${JSON.stringify(grokDiagnostic(runResult.diagnostic))}`] };
+      return { code: 2, lines: [`送審產生器（Grok 隔離執行）：Grok 退 ${runResult.status}——未寫出結果。`, `執行觀測：${JSON.stringify(boxDiagnostic(runResult.diagnostic))}`] };
     }
     if (relay.failed) return { code: 2, lines: ['送審產生器（Grok 隔離執行）：受控認證通道失效——未寫出結果。'] };
     if (relay.blockingRefusals.length > 0) {
@@ -4852,7 +4852,7 @@ async function runAgyExec(argv, deps = {}) {
     const spawnOptions = { cwd: boxWorktree, env: childEnv };
     const runResult = deps.spawnAgy
       ? await deps.spawnAgy({ sandboxExec, profile, boxDir, boxWorktree, boxPromptFile, boxAgyBin, boxTokenPath, agyArgs, agySettings, options: spawnOptions })
-      : await runGrokChild(sandboxExec, ['-p', profile, '-D', `BOX=${boxDir}`, boxAgyBin, ...agyArgs], spawnOptions, {
+      : await runBoxChild(sandboxExec, ['-p', profile, '-D', `BOX=${boxDir}`, boxAgyBin, ...agyArgs], spawnOptions, {
         spawnChild: deps.spawnChild,
         signal: cancellation.signal,
         wallMs: deps.wallMs,
@@ -4863,7 +4863,7 @@ async function runAgyExec(argv, deps = {}) {
 
     const kind = agyFailureKind(runResult.stdout, runResult.stderr);
     if (runResult.status !== 0) {
-      return noResult(`agy 退 ${runResult.status}${kind ? `（${kind}）` : ''}`, [`執行觀測：${JSON.stringify(grokDiagnostic(runResult.diagnostic))}`]);
+      return noResult(`agy 退 ${runResult.status}${kind ? `（${kind}）` : ''}`, [`執行觀測：${JSON.stringify(boxDiagnostic(runResult.diagnostic))}`]);
     }
     if (kind) return noResult(kind);
     if (snapshotTreeState(boxWorktree) !== beforeSnap) return noResult('執行後隔離樹被改動（違反唯讀邊界）');
@@ -5244,4 +5244,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { describeDeps, findNodeModulesSource, isScanOnlyReviewer, decodeTextEscapes, backslashTolerantPattern, lstatChain, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_PINNED_DIR_REL, agyPinnedBin, agyPinnedState, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
+module.exports = { describeDeps, findNodeModulesSource, isScanOnlyReviewer, decodeTextEscapes, backslashTolerantPattern, lstatChain, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_PINNED_DIR_REL, agyPinnedBin, agyPinnedState, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runBoxChild, BOX_WALL_MS, BOX_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
