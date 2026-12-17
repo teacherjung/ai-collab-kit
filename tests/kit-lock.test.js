@@ -51,6 +51,9 @@ const KIT_FILES = {
 };
 
 /** 一個假套件倉庫（主幹＝origin/main）＋一個照它同步好、提交過的專案；家目錄指到暫存區（規矩 E4：git 一律拿清過的環境）。 */
+/** --route 讀的專案設定：A5 那一列點名錢的攔截器的檔（跟理財那一列同一個寫法）。 */
+const settingsOf = (forbidden, extra = '') => `${JSON.stringify({ locations: [{ item: '按合併鍵前', rules: 'A5', where: `叫停看留言、待裁跑 node tools/pending-rulings.js；改到禁區清單的PR＝先等擁有者點頭（本專案算的：settings.json 的 forbidden 那一塊、整份 .claude/settings.json、四份 templates/hook-*.json、測試鈕 .mcp.json、AGENTS.md「錢」那一節及 docs/money-guard-operations.md${extra}）` }], forbidden }, null, 1)}\n`;
+
 function makeRepos(t, { projName = 'proj' } = {}) {
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kit-lock-')));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -715,6 +718,7 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
   const files = (...ps) => ps.map((p) => ({ path: p, previous: null }));
   assert.deepEqual(lock.route(r.root, { files: files('tools/a.js') }).lines, ['共用檔走法：不適用——這棵樹沒有 kit-lock.json（套件倉庫自己，或還沒裝）']);
   const noLockCommit = r.git('rev-parse', 'HEAD').trim();
+  r.put('settings.json', settingsOf({ tools: ['pay'] }));
   r.write();
   r.commit('清單');
   const base = r.git('rev-parse', 'HEAD').trim();
@@ -747,6 +751,38 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
   }
   assert.match(go(files('templates/hooks.md', 'kit-lock.json')).lines[0], /^共用檔走法：輕量一輪/u, '對照：名字像但不是鉤子範本的照常');
   assert.match(go([{ path: 'lib/moved.js', previous: 'tools/a.js' }]).lines[0], /^共用檔走法：分段——.*lib\/moved\.js$/u, '改名前的舊路徑在共用路徑＝也算動到共用段');
+  // 清單本身只認原樣的檔名：大小寫不同的另一個檔沒被核過，留在專案那一段（#168 r2 R2-2）
+  assert.deepEqual(go(files('tools/a.js', 'kit-lock.json', 'KIT-LOCK.json')).lines, ['共用檔走法：分段——共用段不逐檔審（掃不掃照掃描表）；專案自己的 1 個檔照一般流程審：KIT-LOCK.json', proof]);
+  // 專案自己的檔裡，主幹那一版設定 A5 那一列點名的＝錢的攔截器的檔（#168 r2 R2-1；Fable：固定提醒的 5 樣加 A5 那一列列的檔）
+  for (const own of ['.claude/settings.json', '.MCP.json', 'AGENTS.md', 'docs/money-guard-operations.md']) {
+    const out = go(files('tools/a.js', 'kit-lock.json', own));
+    assert.deepEqual(out.lines, [`共用檔走法：一般流程——動到錢的攔截器的檔（${own}）：照一般流程審、照掃描表掃`, proof], own);
+  }
+  assert.match(go([{ path: 'lib/x.js', previous: '.claude/settings.json' }, { path: 'tools/a.js', previous: null }]).lines[0], /^共用檔走法：一般流程——動到錢的攔截器的檔（\.claude\/settings\.json）/u, '改名前是點名的檔也算');
+  assert.match(go(files('tools/a.js', 'kit-lock.json', '.claude/agents.md')).lines[0], /^共用檔走法：分段/u, '對照：同一個資料夾、沒點名的照常');
+  // settings.json 只算 forbidden 那一塊：在受審那一版改了那一塊＝一般流程；只改別的地方＝分段
+  r.git('checkout', '-q', '-b', 'settings-edit', syncHead);
+  r.put('settings.json', settingsOf({ tools: ['pay', 'transfer'] }));
+  r.commit('改了禁區清單');
+  assert.match(go(files('tools/a.js', 'kit-lock.json', 'settings.json')).lines[0], /^共用檔走法：一般流程——動到錢的攔截器的檔（settings\.json 的 forbidden 那一塊）：/u);
+  r.put('settings.json', '{ 讀不懂');
+  r.commit('設定壞了');
+  assert.match(go(files('tools/a.js', 'kit-lock.json', 'settings.json')).lines[0], /^共用檔走法：一般流程——動到錢的攔截器的檔（settings\.json 的 forbidden 那一塊）/u, '讀不懂＝當成有變');
+  r.put('settings.json', settingsOf({ tools: ['pay'] }, '、還有 lib/notes.md'));
+  r.commit('只改別的地方');
+  assert.match(go(files('tools/a.js', 'kit-lock.json', 'settings.json', 'lib/notes.md')).lines[0], /^共用檔走法：分段——.*專案自己的 2 個檔照一般流程審：settings\.json、lib\/notes\.md$/u, 'forbidden 那一塊沒變＝照常；A5 那一列照主幹那一版讀：這一支自己加點名的 lib/notes.md 不算');
+  // 主幹那一版的設定沒寫 A5 那一列算哪些檔＝名單判不出，不自己縮
+  for (const [what, edit] of [['那一列沒寫', () => r.put('settings.json', '{}\n')], ['沒有設定檔', () => r.git('rm', '-q', 'settings.json')]]) {
+    r.git('checkout', '-q', '-B', 'no-a5', base);
+    edit();
+    r.commit(what);
+    const noA5 = r.git('rev-parse', 'HEAD').trim();
+    r.git('checkout', '-q', syncHead);
+    const out = lock.route(r.root, { kit: r.kit, base: noA5, head: syncHead, files: files('tools/a.js', 'kit-lock.json') });
+    assert.equal(out.code, 0, what);
+    assert.equal(out.lines[0], '共用檔走法：一般流程——判不出：主幹那一版的 settings.json 沒有 A5 那一列寫「改到禁區清單」算哪些檔（錢的攔截器的名單不自己縮）', `${what}：${out.lines.join('\n')}`);
+  }
+  r.git('checkout', '-q', syncHead);
 
   // 不適用與判不出：都退 0，判不出＝一般流程
   for (const [what, out, want] of [
@@ -800,6 +836,7 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
 
 test('--route 的指令入口：--files 是平台給的原始檔名 JSON（照原樣收、- 讀標準輸入）、要給 --files、--expect 要是檔數、--head 要是 40 碼；走法退 0、證明不了退 1、參數錯退 2', (t) => {
   const r = makeRepos(t);
+  r.put('settings.json', settingsOf({ tools: ['pay'] }));
   r.write();
   r.commit('清單');
   const base = r.git('rev-parse', 'HEAD').trim();
@@ -825,19 +862,29 @@ test('--route 的指令入口：--files 是平台給的原始檔名 JSON（照�
     const bad = r.cli(...argv);
     assert.equal(bad.status, 2, `${argv.join(' ')}：${bad.stdout}`);
   }
+  const missing = r.cli('--route');
+  const said = `${missing.stderr}${missing.stdout}`;
+  assert.match(said.split('\n')[0], /JSON 陣列，每筆 \{"path": 檔名, "previous": 改名前的檔名或 null\}/u, `沒給 --files 時教的格式跟現行收的一樣（#168 r2 R2-4）：${said}`);
+  assert.doesNotMatch(said, /一行一個/u);
 });
 
 test('--route 的一般流程名單：這棵樹的設定 A5 那一列「改到禁區清單」點名的共用檔都在名單上（Fable 裁示：固定提醒的 5 樣加 A5 那一列列的檔；套件與使用專案各跑一次）', (t) => {
   for (const p of [...lock.FINGERPRINT_SHARED, lock.CODEX_TEMPLATE]) assert.ok(lock.guarded(p), `${p}：同步那一行固定提醒點名的`);
-  const where = (readSettings().locations || []).filter((row) => /\bA5\b/u.test(String(row.rules))).map((row) => String(row.where)).join('\n');
-  const from = where.indexOf('改到禁區清單');
-  if (from < 0) { t.skip('這棵樹設定的 A5 那一列沒寫「改到禁區清單」算哪些檔（假設定或還沒填）：只核了固定提醒那幾樣'); return; }
-  const named = [...where.slice(from).matchAll(/(?:[A-Za-z0-9_.*-]+\/)+[A-Za-z0-9_.*-]+/gu)].map((m) => m[0].replace(/\*/gu, 'x')).filter((p) => lock.underSharedFolded(p));
+  assert.equal(lock.namedMatch('templates/hook-*.json', 'templates/hook-a.json'), true);
+  assert.equal(lock.namedMatch('templates/hook-*.json', 'templates/hook-a/b.json'), false, '* 只配一層');
+  assert.equal(lock.namedMatch('.mcp.json', 'xmcp.json'), false, '點照字面');
+  assert.equal(lock.forbiddenBlock(null), null);
+  assert.equal(lock.forbiddenBlock('{ 讀不懂'), undefined);
+  assert.equal(lock.forbiddenBlock('{"a":1}'), lock.forbiddenBlock('{"forbidden":null}'), '沒有那一塊＝null');
+  assert.equal(lock.a5Named('{ 讀不懂'), null);
+  const named = lock.a5Named(JSON.stringify(readSettings()));
+  if (named === null) { t.skip('這棵樹設定的 A5 那一列沒寫「改到禁區清單」算哪些檔（假設定或還沒填）：只核了固定提醒那幾樣與讀法'); return; }
   assert.ok(named.includes('tools/forbidden-tools.js') && named.includes('tests/helpers/unfilled-settings.json'), `讀得到點名的檔：${named.join('、')}`);
-  for (const p of named) assert.ok(lock.guarded(p), `${p}：A5 那一列點名了，動到要照一般流程`);
+  // 靜態名單是地板（設定讀不到時也守得住共用的那幾樣）：A5 那一列點名的共用檔都要在上面
+  for (const p of named.map((n) => n.replace(/\*/gu, 'x')).filter((n) => lock.underSharedFolded(n))) assert.ok(lock.guarded(p), `${p}：A5 那一列點名了，動到要照一般流程`);
 });
 
-test('--route 的雲端那一步：排在跑這支PR自己程式的步驟前面、受審的是事件記的 PR head、改了哪些檔向平台問同一對 base／head、用套件那一版的工具；兩份逐字相同', () => {
+test('--route 的雲端那一步：排在跑這支PR自己程式的步驟前面、受審的是事件記的 PR head、改了哪些檔向平台問同一對 base／head、用套件那一版的工具（那一版還沒有 --route＝判不出、不紅）；兩份逐字相同', (t) => {
   const template = fs.readFileSync(path.join(ROOT, 'templates', 'collab-fields-github.yml'), 'utf8');
   const own = path.join(ROOT, '.github', 'workflows', 'collab-fields.yml');
   if (fs.existsSync(path.join(ROOT, 'kit-only')) && fs.existsSync(own)) assert.equal(fs.readFileSync(own, 'utf8'), template, '套件自己那一份＝範本');
@@ -848,11 +895,21 @@ test('--route 的雲端那一步：排在跑這支PR自己程式的步驟前面�
   steps.slice(1, at).forEach((st) => assert.match(st, /^ {6}- uses: actions\/(checkout|setup-node)@/u, `它前面只有平台的取碼與裝 node：${st.slice(0, 80)}`));
   assert.ok(steps.slice(at + 1).some((st) => /node tools\/gates\/check-collab-fields\.js/u.test(st)), '協作欄位閘在它後面');
   const body = steps[at];
-  assert.doesNotMatch(body.replace(/"\$tool\/tools\/kit-lock\.js"/u, ''), /tools\//u, '不跑受審那一支自己的 tools/');
+  assert.doesNotMatch(body.replace(/"\$tool\/tools\/kit-lock\.js"/gu, ''), /tools\//u, '不跑受審那一支自己的 tools/');
   for (const want of [/HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/u, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/u,
     /compare\/\$BASE_SHA\.\.\.\$HEAD_SHA/u, /git worktree add --quiet --detach "\$head" "\$HEAD_SHA"/u,
     /--route --root "\$head" --kit "\$kit" --base "\$BASE_SHA" --head "\$HEAD_SHA" --files "\$files" --expect "\$FILE_COUNT"/u,
     /merge-base --is-ancestor "\$version" refs\/remotes\/origin\/HEAD/u]) assert.match(body, want);
+  // 同步前開的支：清單記的套件那一版早於 --route，照跑會退 2 讓普通的PR紅——先問那一版有沒有，沒有＝判不出（#168 r2 R2-3）
+  const probe = /\n( +)if node -e '([^']+)' "\$tool\/tools\/kit-lock\.js"; then\n\1 {2}node "\$tool\/tools\/kit-lock\.js" --route [^\n]+\n\1else\n\1 {2}unknown "[^"\n]*還沒有 --route"\n\1fi\n/u.exec(body);
+  assert.ok(probe, '先問套件那一版有沒有 --route、有才跑，沒有＝判不出');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kit-lock-probe-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const old = path.join(dir, 'kit-lock.js');
+  fs.writeFileSync(old, 'module.exports = { sync() {}, check() {} };\n');
+  const ask = (file) => spawnSync(process.execPath, ['-e', probe[2], file], { encoding: 'utf8' }).status;
+  assert.equal(ask(TOOL), 0, '有 --route 的那一版：照跑（退 1、2 照樣紅）');
+  assert.notEqual(ask(old), 0, '早於 --route 的那一版：判不出');
 });
 
 test('名單對得上：指紋清單、Codex 接線範本、工具自己的路徑；SHARED_PATHS 那一行的寫法讀得回來（--sync 從套件舊版讀它）', () => {

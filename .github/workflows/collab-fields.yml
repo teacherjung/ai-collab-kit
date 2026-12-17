@@ -60,7 +60,12 @@ jobs:
             && git clone --quiet --no-checkout "https://github.com/$repo.git" "$kit" \
             && git -C "$kit" merge-base --is-ancestor "$version" refs/remotes/origin/HEAD \
             && git -C "$kit" worktree add --quiet --detach "$tool" "$version"; then
-            node "$tool/tools/kit-lock.js" --route --root "$head" --kit "$kit" --base "$BASE_SHA" --head "$HEAD_SHA" --files "$files" --expect "$FILE_COUNT"
+            # 清單記的那一版早於 --route（同步前開的支、還沒同步到這一版）＝判不出、不紅；有 --route 的那一版退 1、2 照樣紅（#168 r2 R2-3）
+            if node -e 'process.exit(typeof require(process.argv[1]).route === "function" ? 0 : 3)' "$tool/tools/kit-lock.js"; then
+              node "$tool/tools/kit-lock.js" --route --root "$head" --kit "$kit" --base "$BASE_SHA" --head "$HEAD_SHA" --files "$files" --expect "$FILE_COUNT"
+            else
+              unknown "這一支的清單記的套件那一版（${version:0:7}）還沒有 --route"
+            fi
           else
             unknown '取不到套件主幹上清單記的那一版（套件改回私有、網路、主幹那份清單還沒有或讀不出套件來源、這一支的清單讀不出版本、清單記的版本不在套件主幹上）'
           fi

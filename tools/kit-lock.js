@@ -693,12 +693,31 @@ const rawPathOk = (p) => typeof p === 'string' && p !== '' && ![...p].some((c) =
 const GUARD_SHARED = [...new Set([...FINGERPRINT_SHARED, CODEX_TEMPLATE, 'tools/guard-copy.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json'])];
 const GUARD_PATTERN = /^templates\/hook-[^/]*\.json$/iu;
 const guarded = (p) => GUARD_PATTERN.test(p) || GUARD_SHARED.some((g) => g.toLowerCase() === p.toLowerCase());
+const A5_MARK = '改到禁區清單';
+const SETTINGS_FILE = 'settings.json';
+/** 設定 A5 那一列「改到禁區清單」之後點名的檔（* 照樣留著）；設定讀不懂或那一列沒寫＝null（名單判不出）。 */
+function a5Named(text) {
+  let s;
+  try { s = JSON.parse(text); } catch { return null; }
+  const where = (Array.isArray(s && s.locations) ? s.locations : []).filter((row) => row && /\bA5\b/u.test(String(row.rules))).map((row) => String(row.where)).join('\n');
+  const from = where.indexOf(A5_MARK);
+  if (from < 0) return null;
+  return [...where.slice(from).matchAll(/(?:[A-Za-z0-9_.*-]+\/)*\.?[A-Za-z0-9_*-][A-Za-z0-9_.*-]*\.[A-Za-z0-9]+/gu)].map((m) => m[0]);
+}
+/** 點名的檔配這一支的路徑：* 配一層裡的任何字、大小寫不分（寧可多算）。 */
+const namedMatch = (named, p) => new RegExp(`^${named.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/gu, '\\$&')).join('[^/]*')}$`, 'iu').test(p);
+/** settings.json 的 forbidden 那一塊（沒有這個檔＝null；讀不懂＝undefined，當成有變）。 */
+function forbiddenBlock(text) {
+  if (text === null) return null;
+  try { return JSON.stringify(JSON.parse(text).forbidden ?? null); } catch { return undefined; }
+}
 
 /**
  * --route：同步那一支怎麼分段審（流程簡化④；擁有者 2026-12-17「Fable 分段做法」，試行到 2027-02-11；細節照 Fable 兩則裁示，複審必驗清單第 19 項）。
  * 機器判法：①受審版本（--root 那棵樹的 HEAD，要等於 --head）上重跑同步預演、目標＝清單自己記的那一版（＝證明共用段跟套件主幹那一版逐檔相同、清單出自套件）要過；
  *   ②只往前：主幹那份清單（--base 那一版的 kit-lock.json）記的版本在受審這份之前；③改了哪些檔由呼叫的那一邊向平台問同一對 base／head 來（--files，不看 PR 說明）。
  * 走法：整支只有共用段＝輕量一輪；另有專案自己的檔＝分段（只審那些）；動到錢的攔截器的檔、專案自己的檔裡有 .github/（印這一行的雲端被這支改過）＝一般流程。
+ *   錢的攔截器的檔＝同步固定提醒的 5 樣（settings.json 只算 forbidden 那一塊）加主幹那一版設定 A5 那一列「改到禁區清單」點名的檔；那一列沒寫＝判不出。
  * 退出碼：0＝印出走法（含不適用、判不出＝一般流程）；1＝證明不了（預演查到不一樣、往回同步、清單或環境對不上）——雲端那一步紅；參數錯＝2。
  * ⚠️ 守不到：這一行是雲端那一步印的，雲端設定在專案自己的 .github/，改了它的那一支印的不算（上面判一般流程，複審者另向平台列檔核）；
  *   套件取不到（改回私有、網路）只能判不出；套件那一版若沒掃成就合併，--route 自己不補掃（掃不掃照專案的掃描表）。
@@ -712,7 +731,7 @@ function route(root = ROOT, { kit, base, head: headSha = null, files, expect = n
   const all = [...new Set(files.flatMap((f) => (f.previous === null ? [f.path] : [f.path, f.previous])))];
   const odd = all.filter((p) => !rawPathOk(p));
   if (odd.length) return say('一般流程', `判不出：有檔名不能原樣比對（${odd.map((p) => JSON.stringify(p)).join('、')}）`);
-  const isLock = (p) => p.toLowerCase() === LOCK_FILE;
+  const isLock = (p) => p === LOCK_FILE; // 只認原樣：大小寫不同的另一個檔沒被核過，留在專案那一段（#168 r2 R2-2）
   const t = { shared: all.filter((p) => touchesShared(p)), lock: all.filter(isLock), own: all.filter((p) => !touchesShared(p) && !isLock(p)) };
   const sharedSide = [...t.shared, ...t.lock];
   if (!sharedSide.length) return say('不適用', '這一支沒動到共用檔與清單：照一般流程');
@@ -745,7 +764,22 @@ function route(root = ROOT, { kit, base, head: headSha = null, files, expect = n
   try { rehearsal = sync(root, { kit, version: head.version }); } catch (e) { if (e instanceof LockError) return cannot(`受審版本上重跑同步預演沒過：${e.message}`); throw e; }
   if (!rehearsal.ok) return cannot('受審版本上重跑同步預演沒過', rehearsal.lines);
   const proof = `  ・機器證據：受審版本 ${at} 的共用段 ${sharedSide.length} 個路徑跟套件 ${head.repo} ${to}（在套件主幹上）逐檔相同、清單出自那一版（受審版本上重跑同步預演通過）；只往前：主幹那份清單是 ${from}`;
-  const guard = sharedSide.filter(guarded);
+  // 錢的攔截器的檔寧可多算（Fable 裁示：同步固定提醒的 5 樣，加上專案設定 A5 那一列列的檔）；A5 那一列讀主幹那一版的設定（這一支改不到），
+  // settings.json 只算 forbidden 那一塊（#168 r2 R2-1）
+  const show = (rev, rel) => {
+    const out = spawnSync('git', ['show', `${rev}:${rel}`], { cwd: root, env: gitEnv(), encoding: 'utf8', maxBuffer: BIG });
+    return out.error || out.status !== 0 ? null : out.stdout;
+  };
+  const baseSettings = show(base, SETTINGS_FILE);
+  const named = baseSettings === null ? null : a5Named(baseSettings);
+  if (named === null) return say('一般流程', `判不出：主幹那一版的 ${SETTINGS_FILE} 沒有 A5 那一列寫「${A5_MARK}」算哪些檔（錢的攔截器的名單不自己縮）`, [proof]);
+  const byA5 = named.filter((n) => n.toLowerCase() !== SETTINGS_FILE);
+  const guard = all.filter((p) => guarded(p) || byA5.some((n) => namedMatch(n, p)));
+  if (all.includes(SETTINGS_FILE)) {
+    const before = forbiddenBlock(baseSettings);
+    const after = forbiddenBlock(show(at, SETTINGS_FILE));
+    if (before === undefined || after === undefined || before !== after) guard.push(`${SETTINGS_FILE} 的 forbidden 那一塊`);
+  }
   if (guard.length) return say('一般流程', `動到錢的攔截器的檔（${guard.join('、')}）：照一般流程審、照掃描表掃`, [proof]);
   const cloud = t.own.filter((p) => p.toLowerCase().startsWith('.github/'));
   if (cloud.length) return say('一般流程', `專案自己的檔裡有雲端設定（${cloud.join('、')}）：印這一行的雲端被這一支改過，這一行不能當證據`, [proof]);
@@ -827,7 +861,7 @@ function parseArgs(argv) {
   const extra = ['version', 'repo', 'date', 'kit', 'apply', 'base', 'head', 'files', 'expect'].filter((k) => out[k] !== null && !TAKES[out.mode].includes(k));
   if (extra.length) throw new LockError(`--${out.mode} 不收 ${extra.map((k) => `--${k}`).join('、')}`);
   if (out.paths.length && out.mode !== 'touch') throw new LockError(`只有 --touch 收路徑（多了：${out.paths.join(' ')}）`);
-  if (out.mode === 'route' && out.files === null) throw new LockError('--route 要給 --files <檔>：這一支改了哪些檔（向平台問來的，一行一個；- ＝從標準輸入讀）');
+  if (out.mode === 'route' && out.files === null) throw new LockError('--route 要給 --files <檔>：這一支改了哪些檔——平台給的 JSON 陣列，每筆 {"path": 檔名, "previous": 改名前的檔名或 null}（向平台問同一對 base／head；做法見複審必驗清單第 19 項；- ＝從標準輸入讀）');
   if (out.expect !== null && !/^(0|[1-9][0-9]{0,6})$/u.test(out.expect)) throw new LockError(`--expect 要是檔數（非負整數）：${out.expect}`);
   if (out.head !== null && !HEX40.test(out.head)) throw new LockError(`--head 要是完整的 40 碼版本碼：${out.head}`);
   return out;
@@ -878,4 +912,4 @@ if (require.main === module) {
   process.exit(r.code);
 }
 
-module.exports = { LOCK_FILE, route, parseRouteFiles, GUARD_SHARED, GUARD_PATTERN, guarded, rawPathOk, MACHINE, SHARED_PATHS, SELF_REL, COPIED_TEMPLATES, underShared, underSharedFolded, touchesShared, normalizeTouch, touch, sharedPathsIn, FINGERPRINT_SHARED, CODEX_TEMPLATE, FIXED, LockError, entries, headEntries, uncommitted, parentHazards, caseTwins, hiddenFlags, kitEntries, kitVersion, readLock, validateLock, compare, check, precheck, worktreeWarnings, retiredRefWarnings, copiedTemplateWarnings, syncWarnings, restoreCommands, restoreLines, nestedGit, gitLikeName, sync, write, declaration, parseArgs, main };
+module.exports = { LOCK_FILE, route, parseRouteFiles, GUARD_SHARED, GUARD_PATTERN, guarded, a5Named, namedMatch, forbiddenBlock, rawPathOk, MACHINE, SHARED_PATHS, SELF_REL, COPIED_TEMPLATES, underShared, underSharedFolded, touchesShared, normalizeTouch, touch, sharedPathsIn, FINGERPRINT_SHARED, CODEX_TEMPLATE, FIXED, LockError, entries, headEntries, uncommitted, parentHazards, caseTwins, hiddenFlags, kitEntries, kitVersion, readLock, validateLock, compare, check, precheck, worktreeWarnings, retiredRefWarnings, copiedTemplateWarnings, syncWarnings, restoreCommands, restoreLines, nestedGit, gitLikeName, sync, write, declaration, parseArgs, main };
