@@ -125,7 +125,7 @@ function substitute(template, values, what) {
 }
 
 /**
- * 本輪全審還是只核差異（照複審與掃描分級表那一列）。讀不懂那一列、或兩格都中／都不中＝null（不猜）。
+ * 本輪全審還是只核差異（照複審分級表那一列）。讀不懂那一列、或兩格都中／都不中＝null（不猜）。
  * 上一輪這一位給的是「通過」＝這一輪是通過之後回頭改的那一輪，照 afterPassFix（F2）。
  */
 function scopeOf(row, round, previousPassed) {
@@ -455,7 +455,7 @@ function launch(changeArg, reviewerArg, { settings = readSettings(), platform = 
   const lane = risk.result.fastLaneAI === true;
   const exhausted = lane && twoMissesInARow(comments, reviewer, entry.source, usable);
   const scope = binding ? '全審' : lane && !exhausted ? '只核差異' : scopeOf((settings.reviewTiers || {})[tier], round, passed);
-  if (!scope) throw new LaunchError(`複審與掃描分級表「${tier}」那一列讀不出第 ${round} 輪該全審還是只核差異`);
+  if (!scope) throw new LaunchError(`複審分級表「${tier}」那一列讀不出第 ${round} 輪該全審還是只核差異`);
   const tierWhy = binding ? '照表算的；本人批准的獨立歷史阻擋續審強制全審' : !lane ? '照表算的'
     : exhausted ? '照表算的；這一支原本走快速通道（AI），這一位已經連兩輪沒「通過」，這一輪起照這一級走一般流程（F12）'
       : '照表算的；分級腳本判這一支走快速通道（AI）：第 1 輪起只核差異、不掃描（F12）';

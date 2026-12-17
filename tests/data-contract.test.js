@@ -273,7 +273,7 @@ test('設定資料的每一條契約，各有一發壞資料釘著', () => {
     ['掃描的來源字串是空的', mutateS((d) => { d.scanner.source = ''; })],
     ['掃描的啟動指令樣板有換行', mutateS((d) => { d.scanner.command = 'grok\n--cwd'; })],
     ['風險表標了三種以外的級別', mutateS((d) => { d.risk = { families: [{ pattern: '^lib/', tier: '極高' }], raise: ['條件'] }; })],
-    ['複審與掃描分級表多了一種級別', mutateS((d) => { d.reviewTiers = { 極低: { full: '第 1 輪', diffOnly: '第 2 輪起', afterPassFix: '只核差異', scan: '不掃' } }; })],
+    ['複審分級表多了一種級別', mutateS((d) => { d.reviewTiers = { 極低: { full: '第 1 輪', diffOnly: '第 2 輪起', afterPassFix: '只核差異' } }; })],
     ['掃描表的掃不掃寫成第三種', mutateS((d) => { d.scanPaths = { families: [{ pattern: '^lib/', scan: '看情況', why: '程式' }] }; })],
     ['掃描表的樣式沒以 ^ 開頭', mutateS((d) => { d.scanPaths = { families: [{ pattern: 'lib/', scan: '掃', why: '程式' }] }; })],
     ['掃描表的樣式不是合法正規式', mutateS((d) => { d.scanPaths = { families: [{ pattern: '^lib/(', scan: '掃', why: '程式' }] }; })],
