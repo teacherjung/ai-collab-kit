@@ -2524,7 +2524,7 @@ function scanLaunch(changeArg, { scanner: scannerArg = null, tier: tierArg = nul
     `掃描準備｜變更 ${id}｜掃描者 ${scanner}（來源 ${spec.source}）｜掃 ${head.slice(0, 7)}｜基底 ${change.baseBranch} 的 ${base.slice(0, 7)}`,
     `  風險級別：${tier}｜掃不掃：${scanWhy}｜依據的複審通過留言：${passCommentLink}`,
     // 掃描表沒登記、壞了、有沒列到的路徑：分級腳本印的那幾行照搬，不只印一句「要掃」（#167 掃描第 5 條）
-    ...risk.lines.filter((l) => /^  (?:⚠️ )?(?:掃描：|沒列在掃描表)/u.test(l)),
+    ...risk.lines.filter((l) => /^ {2}(?:⚠️ )?(?:掃描：|沒列在掃描表)/u.test(l)),
     `  掃描樹：${tree}（HEAD ${head.slice(0, 7)}）`,
     `  掃描提示：${promptFile}（照 templates/scan-record.md 填好）`,
     fetched ? null : '  ⚠️ git fetch 沒成功：本機已經有這兩顆版本，照樣開了掃描樹。',
