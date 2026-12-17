@@ -77,8 +77,8 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   // 指名它複審或掃描都要在動到平台之前就被拒——只拆掉指令不夠，要明確拒收（BACKLOG 那一條的要求）
   const rl = require('../tools/review-launch.js');
   const noPlatform = { ask: () => { throw new Error('不該動到平台'); } };
-  assert.throws(() => rl.launch('1', 'Grok', { settings: s, platform: noPlatform }), /專案設定的 reviewers 沒有「Grok」那一列/u, '--reviewer Grok 要被拒');
-  assert.throws(() => rl.resolveScannerSpec(s, 'Grok', s.participants.map((p) => p.id)), /既不是專案設定的預設掃描者，也不在 reviewers 清單裡/u, '--scanner Grok 要被拒');
+  assert.throws(() => rl.launch('1', 'Grok', { settings: s, platform: noPlatform }), /--reviewer 給的「Grok」是已退役的 Grok 座位/u, '--reviewer Grok 要被拒');
+  assert.throws(() => rl.resolveScannerSpec(s, 'Grok', s.participants.map((p) => p.id)), /--scanner 給的「Grok」是已退役的 Grok 座位/u, '--scanner Grok 要被拒');
   assert.ok(!JSON.stringify(s).includes('--grok-exec'), '設定裡不再有任何一條指令走已拆掉的 --grok-exec');
   for (const id of ['Claude', 'Gemini']) {
     const rev = s.reviewers.find((r) => r.participant === id);

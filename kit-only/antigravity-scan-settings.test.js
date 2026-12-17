@@ -51,7 +51,7 @@ test('Antigravity 是預設掃描者：登記、來源字串、產生器解析�
   // 掃描指令在那一列的 scanCommand 與 scanner.command 各一份：這裡直接比對、不經設定檢查（設定檢查那條規則哪天沒接上，這一句照樣紅）
   assert.equal(row.scanCommand, scanCommand, 'Antigravity 列的 scanCommand 要跟 scanner.command 逐字相同（改 --agy-version 時兩處一起改）');
   // Grok 座位 2026-12-16 起退役、2026-12-17 拆掉 reviewers 那一列（停損線配套②）：--scanner Grok 要明確被拒
-  assert.throws(() => reviewLaunch.resolveScannerSpec(settings, 'Grok', usable), /既不是專案設定的預設掃描者，也不在 reviewers 清單裡/u);
+  assert.throws(() => reviewLaunch.resolveScannerSpec(settings, 'Grok', usable), /--scanner 給的「Grok」是已退役的 Grok 座位/u);
 });
 
 test('Antigravity 掃描指令：經 --agy-exec 隔離箱起；填好、拆好之後執行器的參數解析收得下', SKIP, () => {

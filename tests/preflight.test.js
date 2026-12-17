@@ -222,19 +222,27 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
       assert.equal(ownScanSeat.ok, false);
     }
 
-    // 走已拆掉的 --grok-exec：開頭的 node 找得到也不算就緒，訊息講明是退役的執行器（2026-12-17 Grok 退役）
+    // 走已拆掉的 --grok-exec：開頭的 node 找得到也不算就緒，訊息講明是退役的執行器（2026-12-17 Grok 退役）；別的參與者照抄這條指令也一樣
     const nodeDir = path.dirname(process.execPath);
+    const seatWhich = (b) => defaultWhich(b, { env: { PATH: `${binDir}${path.delimiter}${nodeDir}` }, homedir: tmp });
     for (const where of ['command', 'scanCommand']) {
-      const grokRow = { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'claude -p' };
-      grokRow[where] = 'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree}';
-      const retiredRes = checkSeats({ reviewers: [grokRow], scanner: { tool: '無' } }, {
-        which: (b) => defaultWhich(b, { env: { PATH: `${binDir}${path.delimiter}${nodeDir}` }, homedir: tmp }),
-        homedir: tmp,
-      });
-      const retiredSeat = retiredRes.seats.find((s) => s.participant === 'Grok');
+      const row = { participant: 'Delta', source: 'delta CLI', strongest: 'delta-1', maxEffort: 'high', command: 'claude -p' };
+      row[where] = 'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree}';
+      const retiredRes = checkSeats({ reviewers: [row], scanner: { tool: '無' } }, { which: seatWhich, homedir: tmp });
+      const retiredSeat = retiredRes.seats.find((s) => s.participant === 'Delta');
       assert.equal(retiredSeat.ok, false, `${where}：${retiredRes.lines.join('\n')}`);
-      assert.match(retiredRes.lines.join('\n'), /Grok[^\n]*啟動指令走已拆掉的 --grok-exec（Grok 座位 2026-12-16 起退役），這個座位起不來/u, where);
+      assert.match(retiredRes.lines.join('\n'), /Delta[^\n]*啟動指令走已拆掉的 --grok-exec（Grok 座位 2026-12-16 起退役），這個座位起不來/u, where);
     }
+    // Grok 座位本身退役：指令寫的是找得到的一般 CLI 也不算就緒，識別值大小寫不同照樣認（#162 掃描第 2 條：不靠設定剛好拿掉那一列）
+    for (const id of ['Grok', 'grok']) {
+      const grokRes = checkSeats({ reviewers: [{ participant: id, source: 'xAI CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'claude -p' }], scanner: { tool: '無' } }, { which: seatWhich, homedir: tmp });
+      const grokSeat = grokRes.seats.find((s) => s.participant === id);
+      assert.equal(grokSeat.ok, false, `${id}：${grokRes.lines.join('\n')}`);
+      assert.match(grokRes.lines.join('\n'), /Grok 座位 2026-12-16 起退役，送審產生器指名它複審或掃描都會被拒，這個座位起不來/u, id);
+    }
+    // 對照：同一列換成別的識別值就照一般座位查（claude 在假 PATH 裡找得到）
+    const ctrl = checkSeats({ reviewers: [{ participant: 'Delta', source: 'delta CLI', strongest: 'delta-1', maxEffort: 'high', command: 'claude -p' }], scanner: { tool: '無' } }, { which: seatWhich, homedir: tmp });
+    assert.equal(ctrl.seats.find((s) => s.participant === 'Delta').ok, true, ctrl.lines.join('\n'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

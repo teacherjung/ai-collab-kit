@@ -401,6 +401,7 @@ function launch(changeArg, reviewerArg, { settings = readSettings(), platform = 
   const { usable } = rolesOf(settings);
   const reviewer = canonicalRole(reviewerArg, usable);
   if (!reviewer) throw new LaunchError(`--reviewer 給的「${reviewerArg || ''}」不是登記過的參與者（${usable.join('／') || '一個都沒登記'}）`);
+  if (isRetiredSeat(reviewer)) throw new LaunchError(`--reviewer 給的「${reviewer}」是已退役的 Grok 座位（擁有者 2026-12-16「不要Grok這個座位了」），不起複審`);
   const entry = (Array.isArray(settings.reviewers) ? settings.reviewers : []).find((r) => r && r.participant === reviewer);
   if (!entry) throw new LaunchError(`專案設定的 reviewers 沒有「${reviewer}」那一列：不知道它用什麼模型、怎麼起`);
   if (isScanOnlyReviewer(settings, entry)) {
@@ -1526,8 +1527,15 @@ function freshEntries(roots, folder, since, re) {
 
 // Grok 座位 2026-12-16 起退役（擁有者「不要Grok這個座位了」；BACKLOG 停損線配套②）：它的執行器與嚴格解析一起拆掉，
 // 這裡改成一律不收——不然 Grok 的原生串流、或暫存區還留著的舊 Grok 紀錄，會改走下面比較寬的通用解包而被代貼。
-function refuseRetiredSeat(source, what) {
-  if (/Grok/u.test(String(source ?? ''))) throw new LaunchError(`${what}的來源是「${source}」：Grok 座位已退役（擁有者 2026-12-16），不代貼`);
+// 判準只有這一個（不分大小寫）：識別值與來源字串都比，送審、掃描的入口與開工體檢也用它，不靠專案設定剛好拿掉那一列（#162 掃描第 2 條）。
+const RETIRED_SEAT = /grok/iu;
+function isRetiredSeat(value) {
+  return RETIRED_SEAT.test(String(value ?? ''));
+}
+function refuseRetiredSeat(source, what, who = null) {
+  for (const [label, value] of [['來源', source], ['識別值', who]]) {
+    if (isRetiredSeat(value)) throw new LaunchError(`${what}的${label}是「${value}」：Grok 座位已退役（擁有者 2026-12-16），不代貼`);
+  }
 }
 
 function unwrapScanOutput(raw, kindLabel = '掃描回覆') {
@@ -1542,13 +1550,8 @@ function unwrapScanOutput(raw, kindLabel = '掃描回覆') {
   if (ndLines.length > 0) {
     try {
       const frames = ndLines.map((l) => JSON.parse(l));
-      const first = frames[0];
-      if (first && first.type === 'system' && first.subtype === 'init' && String(first.model || '').startsWith('grok-')) {
-        throw new LaunchError(`${kindLabel}是 Grok 的原生串流：Grok 座位已退役（擁有者 2026-12-16），不代貼`);
-      }
       parsed = frames.length === 1 ? frames[0] : frames;
-    } catch (e) {
-      if (e instanceof LaunchError) throw e;
+    } catch {
       // 降級
     }
   }
@@ -1556,10 +1559,15 @@ function unwrapScanOutput(raw, kindLabel = '掃描回覆') {
   if (parsed === null) {
     try {
       parsed = JSON.parse(trimmed);
-    } catch (e) {
-      if (e instanceof LaunchError) throw e;
+    } catch {
       return text;
     }
+  }
+
+  // 解析定案之後才認 Grok：NDJSON、單行或多行的 JSON 陣列，init 那一幀在哪一個位置、model 大小寫怎麼寫都一樣（#162 掃描第 1 條）
+  const events = (Array.isArray(parsed) ? parsed : [parsed]).flatMap((x) => (Array.isArray(x) ? x : [x]));
+  if (events.some((e) => e && typeof e === 'object' && e.type === 'system' && e.subtype === 'init' && /^grok-/iu.test(String(e.model ?? '')))) {
+    throw new LaunchError(`${kindLabel}是 Grok 的原生串流：Grok 座位已退役（擁有者 2026-12-16），不代貼`);
   }
 
   const pickResult = (obj) => {
@@ -1629,7 +1637,7 @@ function prepareVerdictBody(unwrapped, { reviewer, source, round, head, usable, 
  * 先核CLI封包再核正文的理由：避免自貼摘要例外吞掉執行失敗；正文不再解包，避免模型自寫JSON升格。
  */
 function prepareVerdict(raw, opts) {
-  refuseRetiredSeat(opts.source, '結論');
+  refuseRetiredSeat(opts.source, '結論', opts.reviewer);
   const unwrapped = unwrapScanOutput(raw, '複審結論');
   return prepareVerdictBody(unwrapped, opts);
 }
@@ -1953,7 +1961,7 @@ function post(changeArg, { settings = readSettings(), platform = { ask }, dir: d
     }
     const raw = fs.readFileSync(realSrc, 'utf8');
     // 先核執行封包，避免自貼摘要例外吞掉執行失敗；正文不再解包，避免模型自寫JSON升格。
-    refuseRetiredSeat(entry.source, '本輪複審者');
+    refuseRetiredSeat(entry.source, '本輪複審者', rec.reviewer);
     const unwrappedRaw = unwrapScanOutput(raw, '複審結論');
     const vOpts = { reviewer: rec.reviewer, source: entry.source, round: rec.round, head: rec.head, usable, ownerRole };
     let prepared = null;
@@ -2280,10 +2288,14 @@ function resolveScannerSpec(settings, scannerArg, usable) {
   if (hasConfigured && !configuredScanner) {
     throw new LaunchError(`專案設定的 scanner.participant「${sc.participant || ''}」不是登記過的參與者`);
   }
+  const refuseRetiredScanner = (who, how) => {
+    if (isRetiredSeat(who)) throw new LaunchError(`${how}「${who}」是已退役的 Grok 座位（擁有者 2026-12-16「不要Grok這個座位了」），不起掃描`);
+  };
   if (scannerArg === null || scannerArg === undefined) {
     if (!hasConfigured) {
       throw new LaunchError('本專案沒有設定掃描者（PR說明的「### 複審後掃」下寫「未執行：本專案無掃描者」）');
     }
+    refuseRetiredScanner(configuredScanner, '專案設定的預設掃描者');
     for (const k of ['strongest', 'maxEffort', 'source', 'command']) {
       if (!filled(sc[k])) throw new LaunchError(`專案設定的 scanner.${k} 還沒填`);
     }
@@ -2300,6 +2312,7 @@ function resolveScannerSpec(settings, scannerArg, usable) {
   if (!want) {
     throw new LaunchError(`--scanner 給的「${scannerArg || ''}」不是登記過的參與者（${usable.join('／') || '一個都沒登記'}）`);
   }
+  refuseRetiredScanner(want, '--scanner 給的');
   if (configuredScanner === want && ['strongest', 'maxEffort', 'source', 'command'].every((k) => filled(sc[k]))) {
     return {
       scanner: want,
@@ -2519,7 +2532,7 @@ function scanLaunch(changeArg, { scanner: scannerArg = null, tier: tierArg = nul
  * 核第一行 🔍 標頭（角色、來源、掃描版本短碼）與後續內容非空，並在第二行補上 `> 掃描時序：...` 引用行。
  */
 function prepareScan(raw, { scanner, source, head, usable, passCommentLink = null, startedAt = null, postedAt = null, base = null }) {
-  refuseRetiredSeat(source, '掃描回覆');
+  refuseRetiredSeat(source, '掃描回覆', scanner);
   const unwrapped = unwrapScanOutput(raw, '掃描回覆');
   const lines = String(unwrapped ?? '').replace(/\r\n?/g, '\n').split('\n');
   while (lines.length && lines[0].trim() === '') lines.shift();
@@ -4210,4 +4223,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { describeDeps, findNodeModulesSource, isScanOnlyReviewer, decodeTextEscapes, backslashTolerantPattern, lstatChain, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_PINNED_DIR_REL, agyPinnedBin, agyPinnedState, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runBoxChild, BOX_WALL_MS, BOX_CLEANUP_MS, materializeIsolatedGitRepo, snapshotTreeState, canApplySeatbelt, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
+module.exports = { describeDeps, findNodeModulesSource, isScanOnlyReviewer, decodeTextEscapes, backslashTolerantPattern, lstatChain, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_PINNED_DIR_REL, agyPinnedBin, agyPinnedState, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runBoxChild, BOX_WALL_MS, BOX_CLEANUP_MS, isRetiredSeat, materializeIsolatedGitRepo, snapshotTreeState, canApplySeatbelt, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };

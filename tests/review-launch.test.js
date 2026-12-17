@@ -4815,6 +4815,41 @@ test('Grok 座位退役（擁有者 2026-12-16；停損線配套②）：Grok �
     assert.throws(() => prepareVerdict(raw, { reviewer: 'Grok', source: 'Grok CLI', round: 1, head, usable }), /結論的來源是「Grok CLI」：Grok 座位已退役/u, hint);
   }
   assert.throws(() => prepareScan('🔍 Grok｜來源：Grok CLI｜掃 `0123456`\n\n- 零發現\n', { scanner: 'Grok', source: 'Grok CLI', head, usable }), /掃描回覆的來源是「Grok CLI」：Grok 座位已退役/u, hint);
+  // #162 掃描第 1 條：解析定案之後才認，JSON 陣列（單行、多行縮排）、起始事件不在第一幀、model 大寫開頭都擋得到
+  const initGrok = { type: 'system', subtype: 'init', session_id: 's1', model: 'grok-4.7' };
+  const resultOf = (text) => ({ type: 'result', subtype: 'success', is_error: false, session_id: 's1', result: text });
+  const bypasses = {
+    '單行 JSON 陣列': JSON.stringify([initGrok, resultOf(verdictText)]),
+    '多行縮排 JSON 陣列': JSON.stringify([initGrok, resultOf(verdictText)], null, 2),
+    '起始事件不在第一幀': [JSON.stringify({ type: 'system', subtype: 'hook', session_id: 's1' }), JSON.stringify(initGrok), JSON.stringify(resultOf(verdictText))].join('\n'),
+    'model 大寫開頭': stream('Grok-4.7', verdictText),
+  };
+  for (const [name, raw] of Object.entries(bypasses)) {
+    assert.throws(() => unwrapScanOutput(raw, '複審結論'), /Grok 的原生串流：Grok 座位已退役/u, `${name}；${hint}`);
+    // 對照：同樣形狀換成別的模型照常解包，證明擋下來的是 Grok 而不是形狀
+    const ok = raw.replace(/grok-4\.7|Grok-4\.7/gu, 'claude-opus-5-5');
+    assert.equal(unwrapScanOutput(ok, '複審結論'), verdictText, `${name} 對照；${hint}`);
+  }
+  // #162 掃描第 2 條：來源字串大小寫不同、或來源不像 Grok 但識別值是 Grok，一樣不代貼
+  assert.throws(() => prepareVerdict(verdictText, { reviewer: 'Claude', source: 'grok CLI', round: 1, head, usable }), /結論的來源是「grok CLI」：Grok 座位已退役/u, hint);
+  assert.throws(() => prepareVerdict(grokVerdict.replace('Grok CLI', 'xAI CLI'), { reviewer: 'Grok', source: 'xAI CLI', round: 1, head, usable }), /結論的識別值是「Grok」：Grok 座位已退役/u, hint);
+  assert.throws(() => prepareScan('🔍 Grok｜來源：xAI CLI｜掃 `0123456`\n\n- 零發現\n', { scanner: 'Grok', source: 'xAI CLI', head, usable }), /掃描回覆的識別值是「Grok」：Grok 座位已退役/u, hint);
+  // 入口直接拒：設定還留著一列走一般 CLI 的 Grok（例如使用專案還沒同步拿掉），指名它複審或掃描也在動到平台之前就停，不靠設定剛好拿掉那一列
+  const withGrok = {
+    participants: [{ id: 'Claude' }, { id: 'Grok' }],
+    scanner: { participant: '未設定' },
+    reviewers: [{ participant: 'Grok', strongest: 'grok-4.7', maxEffort: 'xhigh', source: 'xAI CLI', command: 'claude -p' }],
+  };
+  const noPlatform = { ask: () => { throw new Error('不該動到平台'); } };
+  for (const who of ['Grok', 'grok']) {
+    assert.throws(() => launch('1', who, { settings: withGrok, platform: noPlatform }), /--reviewer 給的「Grok」是已退役的 Grok 座位/u, `${who}；${hint}`);
+    assert.throws(() => resolveScannerSpec(withGrok, who, usable), /--scanner 給的「Grok」是已退役的 Grok 座位/u, `${who}；${hint}`);
+  }
+  const grokDefault = { ...withGrok, scanner: { participant: 'Grok', strongest: 'grok-4.7', maxEffort: 'xhigh', source: 'xAI CLI', command: 'claude -p' } };
+  assert.throws(() => resolveScannerSpec(grokDefault, undefined, usable), /專案設定的預設掃描者「Grok」是已退役的 Grok 座位/u, hint);
+  // 對照：同一份設定指名別人照常解析
+  const withClaude = { ...withGrok, reviewers: [...withGrok.reviewers, { participant: 'Claude', strongest: 'c', maxEffort: 'high', source: 'Claude CLI', command: 'claude -p', scanCommand: 'claude -p --scan' }] };
+  assert.equal(resolveScannerSpec(withClaude, 'Claude', usable).scanner, 'Claude', hint);
   // 執行器拆掉了：--grok-exec 照不認得的參數退 2
   const res = main(['--grok-exec', '--mode', 'scan']);
   assert.equal(res.code, 2, hint);

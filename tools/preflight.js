@@ -22,7 +22,7 @@ const { run: runBacklog } = require('./backlog-touch.js');
 const { run: runDownstream } = require('./downstream-lag.js');
 const { run: runStale } = require('./stale-text.js');
 const { run: runRisk, gitIn } = require('./risk-tier.js');
-const { isScanOnlyReviewer, lstatChain, agyPinnedBin, agyPinnedState, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('./review-launch.js');
+const { isScanOnlyReviewer, isRetiredSeat, lstatChain, agyPinnedBin, agyPinnedState, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('./review-launch.js');
 const { rolesOf, canonicalRole } = require('./gates/check-collab-fields.js');
 
 const UNSET = '未設定';
@@ -266,6 +266,12 @@ function checkSeats(settings = {}, {
   for (const seat of seats.values()) {
     const specs = seat.commands.map((c) => extractCommandSpec(c));
     const usesAgyExec = specs.some((s) => s.usesAgyExec);
+    // Grok 座位本身退役：不管指令寫什麼，送審產生器指名它都會拒，這裡跟著判起不來（#162 掃描第 2 條）
+    if (isRetiredSeat(seat.participant)) {
+      lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚠️ Grok 座位 2026-12-16 起退役，送審產生器指名它複審或掃描都會被拒，這個座位起不來`);
+      results.push({ participant: seat.participant, bin: null, binPath: null, authReady: null, ok: false });
+      continue;
+    }
     const retired = specs.find((s) => s.retiredExec);
     if (retired) {
       lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚠️ 啟動指令走已拆掉的 ${retired.retiredExec}（Grok 座位 2026-12-16 起退役），這個座位起不來`);
