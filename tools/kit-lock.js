@@ -677,7 +677,7 @@ function parseRouteFiles(text) {
     if (!f || typeof f !== 'object' || typeof f.path !== 'string' || !(f.previous === null || f.previous === undefined || typeof f.previous === 'string')) {
       throw new LockError(`--files 第 ${i + 1} 筆形狀不對：要是 { path: 字串, previous: 字串或 null }`);
     }
-    return { path: f.path, previous: f.previous || null };
+    return { path: f.path, previous: f.previous ?? null }; // 空字串照原樣留著，交給原樣比對判不出（#168 掃描 6）
   });
 }
 
@@ -690,19 +690,20 @@ const rawPathOk = (p) => typeof p === 'string' && p !== '' && ![...p].some((c) =
  * 進錢的攔截器指紋的那幾個、Codex 全域層的接線範本、抽複本的 guard-copy.js、四份鉤子範本、測試鈕、空白範本（禁區清單的地板）。
  * 專案設定 A5 那一列點名的共用檔要都在這裡：考題拿這棵樹的設定核（套件與使用專案各跑一次）。
  */
-const GUARD_SHARED = [...new Set([...FINGERPRINT_SHARED, CODEX_TEMPLATE, 'tools/guard-copy.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json'])];
+const GUARD_SHARED = [...new Set([...FINGERPRINT_SHARED, CODEX_TEMPLATE, 'tools/guard-copy.js', 'tools/claude-pin.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json'])];
 const GUARD_PATTERN = /^templates\/hook-[^/]*\.json$/iu;
 const guarded = (p) => GUARD_PATTERN.test(p) || GUARD_SHARED.some((g) => g.toLowerCase() === p.toLowerCase());
 const A5_MARK = '改到禁區清單';
 const SETTINGS_FILE = 'settings.json';
-/** 設定 A5 那一列「改到禁區清單」之後點名的檔（* 照樣留著）；設定讀不懂或那一列沒寫＝null（名單判不出）。 */
+/** 設定 A5 那一列「改到禁區清單」之後點名的檔（* 照樣留著）；設定讀不懂、那一列沒寫、或寫了讀不出檔名＝null（名單判不出）。 */
 function a5Named(text) {
   let s;
   try { s = JSON.parse(text); } catch { return null; }
   const where = (Array.isArray(s && s.locations) ? s.locations : []).filter((row) => row && /\bA5\b/u.test(String(row.rules))).map((row) => String(row.where)).join('\n');
   const from = where.indexOf(A5_MARK);
   if (from < 0) return null;
-  return [...where.slice(from).matchAll(/(?:[A-Za-z0-9_.*-]+\/)*\.?[A-Za-z0-9_*-][A-Za-z0-9_.*-]*\.[A-Za-z0-9]+/gu)].map((m) => m[0]);
+  const named = [...where.slice(from).matchAll(/(?:[A-Za-z0-9_.*-]+\/)*\.?[A-Za-z0-9_*-][A-Za-z0-9_.*-]*\.[A-Za-z0-9]+/gu)].map((m) => m[0]);
+  return named.length ? named : null; // 有寫「改到禁區清單」卻讀不出任何檔名＝名單判不出（#168 掃描 3）
 }
 /** 點名的檔配這一支的路徑：* 配一層裡的任何字、大小寫不分（寧可多算）。 */
 const namedMatch = (named, p) => new RegExp(`^${named.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/gu, '\\$&')).join('[^/]*')}$`, 'iu').test(p);
@@ -732,7 +733,8 @@ function route(root = ROOT, { kit, base, head: headSha = null, files, expect = n
   const odd = all.filter((p) => !rawPathOk(p));
   if (odd.length) return say('一般流程', `判不出：有檔名不能原樣比對（${odd.map((p) => JSON.stringify(p)).join('、')}）`);
   const isLock = (p) => p === LOCK_FILE; // 只認原樣：大小寫不同的另一個檔沒被核過，留在專案那一段（#168 r2 R2-2）
-  const t = { shared: all.filter((p) => touchesShared(p)), lock: all.filter(isLock), own: all.filter((p) => !touchesShared(p) && !isLock(p)) };
+  // 共用段只認原樣落在共用路徑底下的（預演核的就是這些）；--touch 那種不分大小寫、資料夾名也算的判法會讓 DOCS、TOOLS/a.js 這類沒被核過的檔躲進共用段（#168 掃描 2）
+  const t = { shared: all.filter((p) => underShared(p)), lock: all.filter(isLock), own: all.filter((p) => !underShared(p) && !isLock(p)) };
   const sharedSide = [...t.shared, ...t.lock];
   if (!sharedSide.length) return say('不適用', '這一支沒動到共用檔與清單：照一般流程');
   if (typeof base !== 'string' || !/^[0-9a-f]{7,40}$/u.test(base)) return say('一般流程', '判不出：沒給主幹那一版（--base）');
@@ -775,6 +777,8 @@ function route(root = ROOT, { kit, base, head: headSha = null, files, expect = n
   if (named === null) return say('一般流程', `判不出：主幹那一版的 ${SETTINGS_FILE} 沒有 A5 那一列寫「${A5_MARK}」算哪些檔（錢的攔截器的名單不自己縮）`, [proof]);
   const byA5 = named.filter((n) => n.toLowerCase() !== SETTINGS_FILE);
   const guard = all.filter((p) => guarded(p) || byA5.some((n) => namedMatch(n, p)));
+  // 大小寫不同的 settings.json（在不分大小寫的磁碟上會蓋掉那一份）整份算（#168 掃描 3）
+  for (const p of all) if (p !== SETTINGS_FILE && p.toLowerCase() === SETTINGS_FILE && !guard.includes(p)) guard.push(p);
   if (all.includes(SETTINGS_FILE)) {
     const before = forbiddenBlock(baseSettings);
     const after = forbiddenBlock(show(at, SETTINGS_FILE));
