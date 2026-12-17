@@ -554,10 +554,18 @@ test('⑨只用凍結副本：沒給執行檔時找 --agy-version 那一版的�
   const linked = await rl.runAgyExec(args, deps);
   assert.equal(linked.code, 2);
   assert.match(linked.lines[0], /凍結的 agy 1\.5\.29 副本不是一般檔案/u, '連回會自己更新的那一份等於沒凍結');
-  assert.equal(probed, false, '兩種都在建箱之前就拒絕');
+  // 上面那一層是連結（版本資料夾連到放著會自己更新那一份的資料夾）：一樣不算凍結（#159 掃描第 1 條）
+  fs.rmSync(path.dirname(pinned), { recursive: true });
+  fs.symlinkSync(path.dirname(live), path.dirname(pinned));
+  fs.writeFileSync(path.join(path.dirname(live), 'agy-extra'), 'x');
+  const dirLinked = await rl.runAgyExec(args, deps);
+  assert.equal(dirLinked.code, 2);
+  assert.match(dirLinked.lines[0], /凍結的 agy 1\.5\.29 副本所在的資料夾不是一般資料夾/u, '中間哪一層是連結都要擋');
+  fs.unlinkSync(path.dirname(pinned));
+  fs.mkdirSync(path.dirname(pinned));
+  assert.equal(probed, false, '三種都在建箱之前就拒絕');
   assert.equal(fs.existsSync(outFile), false);
   // 正常的凍結檔（內容跟會自己更新的那一份不同）：要複製進箱、走到版本檢查；複製進去的是凍結那一份的確切內容（#159 r1 R2）
-  fs.rmSync(pinned);
   fs.writeFileSync(pinned, '#!/bin/sh\necho PINNED-FIXTURE\n', { mode: 0o555 });
   fs.writeFileSync(live, '#!/bin/sh\necho LIVE-FIXTURE\n', { mode: 0o755 });
   let copied = null;

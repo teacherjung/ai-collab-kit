@@ -22,7 +22,7 @@ const { run: runBacklog } = require('./backlog-touch.js');
 const { run: runDownstream } = require('./downstream-lag.js');
 const { run: runStale } = require('./stale-text.js');
 const { run: runRisk, gitIn } = require('./risk-tier.js');
-const { isScanOnlyReviewer, lstatChain, agyPinnedBin, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('./review-launch.js');
+const { isScanOnlyReviewer, lstatChain, agyPinnedBin, agyPinnedState, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('./review-launch.js');
 const { rolesOf, canonicalRole } = require('./gates/check-collab-fields.js');
 
 const UNSET = '未設定';
@@ -273,9 +273,12 @@ function checkSeats(settings = {}, {
       results.push({ participant: seat.participant, bin: null, binPath: null, usesGrokExec, authReady: null, ok: false });
       continue;
     }
-    // agy 凍結副本跟執行器同一判準：末段是符號連結就算沒有（連回會自己更新的那一份等於沒凍結）
-    const agyAwareFixed = (bin, isAgy) => {
-      if (isAgy) {
+    // agy 凍結副本跟執行器同一判準：從家目錄起逐層查，哪一層是符號連結都算沒有（連回會自己更新的那一份等於沒凍結）
+    const agyAwareFixed = (bin, spec) => {
+      if (spec.usesAgyExec && !agyBin) {
+        if (!spec.agyVersion) return null;
+        try { if (agyPinnedState(spec.agyVersion, homedir || os.homedir(), fsImpl) !== 'file') return null; } catch { return null; }
+      } else if (spec.usesAgyExec) {
         try { if (!fsImpl.lstatSync(bin).isFile()) return null; } catch { return null; }
       }
       return defaultWhich(bin, { env, homedir, fsImpl });
@@ -284,7 +287,7 @@ function checkSeats(settings = {}, {
     const seenTargetKeys = new Set();
     for (const s of specs) {
       // 隔離執行器起的是固定位置的執行檔（Grok：~/.grok/bin/grok；agy：指令帶的 --agy-version 那一版的凍結副本），不照 PATH 找
-      const agyFixed = agyBin || (s.agyVersion ? agyPinnedBin(s.agyVersion, homedir || os.homedir()) : 'agy 凍結副本（指令沒帶 --agy-version）');
+      const agyFixed = agyBin || (s.agyVersion ? agyPinnedBin(s.agyVersion, homedir || os.homedir()) : 'agy 凍結副本（指令沒帶 --agy-version 或不是「主.次.修」三段數字）');
       const fixedBin = s.usesGrokExec ? grokBin : (s.usesAgyExec ? agyFixed : null);
       const key = fixedBin ? `fixed:${fixedBin}` : `std:${s.bin}`;
       if (seenTargetKeys.has(key)) continue;
@@ -292,7 +295,7 @@ function checkSeats(settings = {}, {
       checkTargets.push({
         label: fixedBin || s.bin,
         displayBin: s.bin,
-        path: fixedBin ? agyAwareFixed(fixedBin, s.usesAgyExec) : resolveBin(s.bin),
+        path: fixedBin ? agyAwareFixed(fixedBin, s) : resolveBin(s.bin),
       });
     }
     const missingBins = checkTargets.filter((r) => !r.path).map((r) => r.label);

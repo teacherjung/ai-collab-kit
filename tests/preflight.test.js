@@ -515,6 +515,24 @@ test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只�
       };
       const linked = checkSeats(st, { env: { PATH: '/usr/bin:/bin' }, homedir: h });
       assert.equal(linked.seats.find((x) => x.participant === 'Delta').ok, false, linked.lines.join('\n'));
+      // 上面那一層是連結：也不算就緒（#159 掃描第 1 條）
+      fs.rmSync(path.dirname(pinnedLink), { recursive: true });
+      const realDir = path.join(h, 'real-dir');
+      fs.mkdirSync(realDir);
+      fs.copyFileSync(real, path.join(realDir, 'agy'));
+      fs.chmodSync(path.join(realDir, 'agy'), 0o755);
+      fs.symlinkSync(realDir, path.dirname(pinnedLink));
+      const dirLinked = checkSeats(st, { env: { PATH: '/usr/bin:/bin' }, homedir: h });
+      assert.equal(dirLinked.seats.find((x) => x.participant === 'Delta').ok, false, dirLinked.lines.join('\n'));
+      // 指令沒帶或寫壞 --agy-version：算沒有，而且不拿說明文字去查檔（#159 掃描第 3 條）
+      for (const bad of [cmd.replace(' --agy-version 1.2.3', ''), cmd.replace('1.2.3', '1.2')]) {
+        const looked = [];
+        const spy = { ...fs, lstatSync: (q, ...r) => { looked.push(String(q)); return fs.lstatSync(q, ...r); }, statSync: (q, ...r) => { looked.push(String(q)); return fs.statSync(q, ...r); } };
+        const res = checkSeats({ ...st, reviewers: [{ ...st.reviewers[0], scanCommand: bad }], scanner: { ...st.scanner, command: bad } }, { env: { PATH: '/usr/bin:/bin' }, homedir: h, fsImpl: spy });
+        assert.equal(res.seats.find((x) => x.participant === 'Delta').ok, false, bad);
+        assert.match(res.lines.join('\n'), /指令沒帶 --agy-version 或不是「主\.次\.修」三段數字/u, bad);
+        assert.ok(!looked.some((q) => q.includes('凍結副本')), '不可把說明文字當路徑查');
+      }
     } finally {
       fs.rmSync(h, { recursive: true, force: true });
     }
