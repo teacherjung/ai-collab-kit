@@ -703,32 +703,52 @@ function a5Text(text) {
   const from = where.indexOf(A5_MARK);
   return from < 0 ? null : where.slice(from);
 }
+const A5_EDGE = /^[()[\]{}<>"'`,;:!?.]+|[()[\]{}<>"'`,;:!?.]+$/gu;
 /**
- * 設定 A5 那一列「改到禁區清單」之後寫出來的每一個路徑（#168 r4 R4-1、r5 R5-1：整段都用上，不挑「讀得出來的」）：
- * 那一段裡每一串英數與 _ . * / - 都當一個點名（檔名不必有副檔名；資料夾寫到哪一層、帶不帶斜線都算；* 照樣留著；句尾的點拿掉），
- * 不像路徑的字（PR、B1、日期）也照樣留著——配不到檔，只會寧可多算。
- * 判不出＝null：設定讀不懂、那一列沒寫、寫了卻沒有一個像路徑的（含 / . * 的；#168 掃描 3），
- *   或有一個路徑緊貼著非英文的字（如「說明.md」「資料/a.js」：前半截認不出，名單不完整）。
+ * 設定 A5 那一列「改到禁區清單」之後那一段裡的每一串半形可見字元（連同去掉頭尾半形標點的那一份）；只拿來配萬用字元與判「有沒有寫出路徑」。
+ * 判不出＝null：設定讀不懂、那一列沒寫、或寫了卻沒有一串含 / . *（沒寫出任何路徑；#168 掃描 3）。
  */
 function a5Named(text) {
   const part = a5Text(text);
   if (part === null) return null;
   const named = [];
-  for (const m of part.matchAll(/[A-Za-z0-9_.*/-]+/gu)) {
-    const before = part.slice(0, m.index).slice(-1);
-    if (/^[./-]/u.test(m[0]) && before && /\p{L}/u.test(before)) return null; // 路徑的前半截是非英文的字：認不全，不自己縮
-    const n = m[0].replace(/\.+$/u, '');
-    if (n.replace(/\//gu, '')) named.push(n);
+  for (const run of part.match(/[\x21-\x7e]+/gu) ?? []) {
+    for (const n of [run, run.replace(A5_EDGE, '')]) if (n && !named.includes(n)) named.push(n);
   }
   return named.some((n) => /[/.*]/u.test(n)) ? named : null;
 }
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+/** 萬用字元：* 配一層裡的任何字、** 配任意層（含零層）；寫到資料夾為止（帶不帶結尾的 /）＝底下全部；大小寫不分。三種萬用字元以外一律照字面（#168 r6 R6-2）。 */
+function namedMatch(named, p) {
+  let re = '';
+  for (const x of named.replace(/\/+$/u, '').match(/\*\*\/|\*\*|\*|[^*]+/gu) ?? []) {
+    if (x === '**/') re += '(?:.*/)?';
+    else if (x === '**') re += '.*';
+    else if (x === '*') re += '[^/]*';
+    else re += escRe(x);
+  }
+  return new RegExp(`^${re}(?:/.*)?$`, 'iu').test(p);
+}
 /**
- * 點名的檔配這一支的路徑：* 配一層裡的任何字、** 配任意層（含零層）；點名寫到資料夾為止（帶不帶結尾的 /）＝底下全部；大小寫不分（寧可多算）。
+ * A5 那一段有沒有點到這個路徑（#168 r6 R6-1：不拆那一段字，改拿這一支的每個路徑去比——路徑是確定的，那一段是自由的字）：
+ *   ①整條路徑原樣出現在那一段裡（任何字元都算、大小寫不分）；
+ *   ②它的某一層上層資料夾寫到名字結尾為止（「lib 底下」「scripts/git-hooks/」）；
+ *   ③配得到那一段裡帶 * 的寫法。
+ *   ①②的頭尾界線：前面不是接著名字（英數 _ - *）或「名字/」（tools/package.json 不算點到根目錄的 package.json；./a.js 算 a.js），
+ *   後面不是接著名字、副檔名（.英數）或下一層（docs/x.md 不算點到根目錄叫 DOCS 的檔）；界線只擋「其實是另一個名字」，中文字、空白、標點都算界線（寧可多算）。
+ * 量不到：只用白話描述、沒寫出路徑的項目（第 19 項：那一列有這種項目，複審者照一般流程）。
  */
-const namedMatch = (named, p) => {
-  const glob = named.replace(/\/+$/u, '').replace(/\*\*\/|\*\*|\*|[^*]+/gu, (x) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*' }[x] ?? x.replace(/[.+?^${}()|[\]\\]/gu, '\\$&')));
-  return new RegExp(`^${glob}(?:/.*)?$`, 'iu').test(p);
-};
+function a5Covers(part, named, p) {
+  const t = part.toLowerCase();
+  const q = p.toLowerCase();
+  const at = (x, tail) => new RegExp(`(?<![a-z0-9_*-])(?<![a-z0-9_*-]/)${escRe(x)}${tail}`, 'u').test(t);
+  if (at(q, '(?![a-z0-9_*-]|\\.[a-z0-9]|/\\S)')) return true;
+  const segs = q.split('/');
+  for (let i = 1; i < segs.length; i += 1) {
+    if (at(segs.slice(0, i).join('/'), '/?(?![a-z0-9_*-]|\\.[a-z0-9]|/\\S)')) return true;
+  }
+  return named.some((n) => n.includes('*') && namedMatch(n, p));
+}
 /** settings.json 的 forbidden 那一塊（沒有這個檔＝null；讀不懂＝undefined，當成有變）。 */
 function forbiddenBlock(text) {
   if (text === null) return null;
@@ -741,7 +761,7 @@ function forbiddenBlock(text) {
  *   ②只往前：主幹那份清單（--base 那一版的 kit-lock.json）記的版本在受審這份之前；③改了哪些檔由呼叫的那一邊向平台問同一對 base／head 來（--files，不看 PR 說明）。
  * 走法：整支只有共用段＝輕量一輪；另有專案自己的檔＝分段（只審那些）；動到錢的攔截器的檔、專案自己的檔裡有 .github/（印這一行的雲端被這支改過）＝一般流程。
  *   錢的攔截器的檔＝同步固定提醒的 5 樣（settings.json 只算 forbidden 那一塊）加主幹那一版設定 A5 那一列「改到禁區清單」點名的檔；那一列沒寫＝判不出。
- *   點名＝那一段裡寫出來的每一個路徑（不必有副檔名、資料夾寫到哪一層都算、* 與 ** 照樣認）；有路徑緊貼著非英文的字＝認不全，判不出（#168 r4 R4-1、r5 R5-1）。
+ *   點到＝這一支的路徑整條寫在那一段裡、它的上層資料夾寫到名字結尾、或配得到那一段帶 * 的寫法（拿路徑去比，不拆那一段字；#168 r4〜r6）。
  * 退出碼：0＝印出走法（含不適用、判不出＝一般流程）；1＝證明不了（預演查到不一樣、往回同步、清單或環境對不上）——雲端那一步紅；參數錯＝2。
  * ⚠️ 守不到：這一行是雲端那一步印的，雲端設定在專案自己的 .github/，改了它的那一支印的不算（上面判一般流程，複審者另向平台列檔核）；
  *   套件取不到（改回私有、網路）只能判不出；套件那一版若沒掃成就合併，--route 自己不補掃（掃不掃照專案的掃描表）。
@@ -798,9 +818,9 @@ function route(root = ROOT, { kit, base, head: headSha = null, files, expect = n
   const baseSettings = show(base, SETTINGS_FILE);
   const named = baseSettings === null ? null : a5Named(baseSettings);
   if (named === null) return say('一般流程', `判不出：主幹那一版的 ${SETTINGS_FILE} 沒有 A5 那一列寫「${A5_MARK}」算哪些檔（錢的攔截器的名單不自己縮）`, [proof]);
-  const byA5 = named.filter((n) => n.toLowerCase() !== SETTINGS_FILE);
-  // 那一段寫出來的每一個路徑都配一次（資料夾＝底下全部）；settings.json 只算 forbidden 那一塊（下面）
-  const guard = all.filter((p) => guarded(p) || byA5.some((n) => namedMatch(n, p)));
+  const part = a5Text(baseSettings);
+  // 拿這一支的每個路徑去比 A5 那一段（整條寫出、上層資料夾寫出、* 的寫法）；settings.json 只算 forbidden 那一塊（下面）
+  const guard = all.filter((p) => guarded(p) || (p !== SETTINGS_FILE && a5Covers(part, named, p)));
   // 大小寫不同的 settings.json（在不分大小寫的磁碟上會蓋掉那一份）整份算（#168 掃描 3）
   for (const p of all) if (p !== SETTINGS_FILE && p.toLowerCase() === SETTINGS_FILE && !guard.includes(p)) guard.push(p);
   if (all.includes(SETTINGS_FILE)) {
@@ -940,4 +960,4 @@ if (require.main === module) {
   process.exit(r.code);
 }
 
-module.exports = { LOCK_FILE, route, parseRouteFiles, GUARD_SHARED, GUARD_PATTERN, guarded, a5Named, a5Text, namedMatch, forbiddenBlock, rawPathOk, MACHINE, SHARED_PATHS, SELF_REL, COPIED_TEMPLATES, underShared, underSharedFolded, touchesShared, normalizeTouch, touch, sharedPathsIn, FINGERPRINT_SHARED, CODEX_TEMPLATE, FIXED, LockError, entries, headEntries, uncommitted, parentHazards, caseTwins, hiddenFlags, kitEntries, kitVersion, readLock, validateLock, compare, check, precheck, worktreeWarnings, retiredRefWarnings, copiedTemplateWarnings, syncWarnings, restoreCommands, restoreLines, nestedGit, gitLikeName, sync, write, declaration, parseArgs, main };
+module.exports = { LOCK_FILE, route, parseRouteFiles, GUARD_SHARED, GUARD_PATTERN, guarded, a5Named, a5Text, a5Covers, namedMatch, forbiddenBlock, rawPathOk, MACHINE, SHARED_PATHS, SELF_REL, COPIED_TEMPLATES, underShared, underSharedFolded, touchesShared, normalizeTouch, touch, sharedPathsIn, FINGERPRINT_SHARED, CODEX_TEMPLATE, FIXED, LockError, entries, headEntries, uncommitted, parentHazards, caseTwins, hiddenFlags, kitEntries, kitVersion, readLock, validateLock, compare, check, precheck, worktreeWarnings, retiredRefWarnings, copiedTemplateWarnings, syncWarnings, restoreCommands, restoreLines, nestedGit, gitLikeName, sync, write, declaration, parseArgs, main };

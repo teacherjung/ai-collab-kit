@@ -792,14 +792,14 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
     assert.equal(out.lines[0], '共用檔走法：一般流程——判不出：主幹那一版的 settings.json 沒有 A5 那一列寫「改到禁區清單」算哪些檔（錢的攔截器的名單不自己縮）', `${what}：${out.lines.join('\n')}`);
   }
   r.git('checkout', '-q', syncHead);
-  // A5 那一列混著有副檔名的檔名、沒有副檔名的檔、資料夾與萬用字元：那一段寫出來的每一個路徑都算，不挑讀得出來的（#168 r4 R4-1、r5 R5-1）
+  // A5 那一列混著有副檔名的檔名、沒有副檔名的檔、資料夾、萬用字元、帶半形符號的檔名：拿這一支的路徑去比那一段，寫出來的都算（#168 r4〜r6）
   r.git('checkout', '-q', '-B', 'a5-mixed', base);
-  r.put('settings.json', settingsOf({ tools: ['pay'] }, '、整份 Dockerfile、scripts/git-hooks/ 底下、db/migrations 那一層、hooks/** 底下、seeds/*/fixtures 那幾層'));
+  r.put('settings.json', settingsOf({ tools: ['pay'] }, '、整份 Dockerfile、scripts/git-hooks/ 底下、db/migrations 那一層、hooks/** 底下、seeds/*/fixtures 那幾層、(a+b@c.js)、constructor'));
   r.commit('A5 點名沒有副檔名的檔與資料夾');
   const mixed = r.git('rev-parse', 'HEAD').trim();
   r.git('checkout', '-q', syncHead);
   const viaMixed = (...more) => lock.route(r.root, { kit: r.kit, base: mixed, head: syncHead, files: files('tools/a.js', 'kit-lock.json', ...more) }).lines[0];
-  for (const p of ['Dockerfile', 'DOCKERFILE', 'scripts/git-hooks/pre-push', 'db/migrations/001.sql', 'hooks/a/b/c.sh', 'seeds/v1/fixtures/a.json']) {
+  for (const p of ['Dockerfile', 'DOCKERFILE', 'scripts/git-hooks/pre-push', 'db/migrations/001.sql', 'hooks/a/b/c.sh', 'seeds/v1/fixtures/a.json', 'a+b@c.js', 'constructor', 'constructor/x']) {
     assert.match(viaMixed(p), new RegExp(`^共用檔走法：一般流程——動到錢的攔截器的檔（${p.replace(/[.*+?^${}()|[\]\\/]/gu, '\\$&')}）`, 'u'), `${p}：A5 那一列寫出來了`);
   }
   for (const p of ['scripts/other.sh', 'x/Dockerfile', 'db/other.sql', 'lib/git-hooks/a.js', 'seeds/v1/other.json']) {
@@ -901,14 +901,18 @@ test('--route 的一般流程名單：這棵樹的設定 A5 那一列「改到�
   assert.equal(lock.a5Named('{ 讀不懂'), null);
   assert.equal(lock.a5Named(JSON.stringify({ locations: [{ rules: 'A5', where: '改到禁區清單＝問擁有者（見 B1）' }] })), null, '寫了卻讀不出檔名＝判不出（#168 掃描 3）');
   assert.equal(lock.a5Text(JSON.stringify({ locations: [{ rules: 'A5', where: '叫停看留言' }] })), null, '那一列沒寫「改到禁區清單」');
-  // 那一段寫出來的每一個路徑都算（不必有副檔名、資料夾寫到哪一層都算、* 與 ** 照樣認、句尾的點拿掉）；前後要不是路徑字元（#168 r4 R4-1、r5 R5-1）
+  // 拿這一支的路徑去比 A5 那一段（不拆那一段字）：整條寫出（任何字元）、上層資料夾寫到名字結尾、帶 * 的寫法；大小寫不分（#168 r4〜r6）
   const a5Of = (where) => JSON.stringify({ locations: [{ rules: 'A5', where }] });
-  const said = lock.a5Named(a5Of('改到禁區清單：Dockerfile、scripts/git-hooks/ 底下、db/migrations 那一層、lib 底下、hooks/** 與 seeds/*/fixtures、conf/**/key.json、見 tools/a.js.'));
-  const hit = (p) => said.some((n) => lock.namedMatch(n, p));
-  for (const p of ['Dockerfile', 'scripts/git-hooks/x', 'db/migrations/1.sql', 'lib/a/b.js', 'tools/a.js', 'TOOLS/A.JS', 'hooks/a/b/c', 'seeds/v2/fixtures/a.json', 'conf/key.json', 'conf/a/b/key.json']) assert.equal(hit(p), true, p);
-  for (const p of ['x/Dockerfile', 'Dockerfile.bak', 'scripts/x', 'db/x.sql', 'libx/a.js', 'a.js', 'tools/a.jsx', 'seeds/v2/a.json', 'xhooks/a', 'conf/a/b/other.json']) assert.equal(hit(p), false, p);
-  // 認不全＝判不出（名單不自己縮）：路徑緊貼著非英文的字；只有白話、沒有一個像路徑的
-  for (const where of ['改到禁區清單：說明.md、tools/a.js', '改到禁區清單：資料/a.js', '改到禁區清單：整份Dockerfile']) assert.equal(lock.a5Named(a5Of(where)), null, where);
+  const where = a5Of('改到禁區清單：Dockerfile、scripts/git-hooks/ 底下、db/migrations 那一層、lib 底下、hooks/** 與 seeds/*/fixtures、conf/**/key.json、見 tools/a.js.、(a+b@c.js)、./root.cfg、說明.md、資料夾/x.js、整份lib2底下、constructor、toString/');
+  const hit = (p) => lock.a5Covers(lock.a5Text(where), lock.a5Named(where), p);
+  for (const p of ['Dockerfile', 'DOCKERFILE', 'scripts/git-hooks/x', 'db/migrations/1.sql', 'lib/a/b.js', 'tools/a.js', 'TOOLS/A.JS', 'hooks/a/b/c', 'seeds/v2/fixtures/a.json',
+    'conf/key.json', 'conf/a/b/key.json', 'a+b@c.js', 'root.cfg', '說明.md', '資料夾/x.js', 'lib2/x', 'constructor', 'constructor/x', 'tostring/a']) assert.equal(hit(p), true, p);
+  // 其實是另一個名字的不算：前面接著名字或「名字/」、後面接著名字或副檔名
+  for (const p of ['x/Dockerfile', 'Dockerfile.bak', 'scripts/x', 'db/x.sql', 'libx/a.js', 'a.js', 'tools/a.jsx', 'seeds/v2/a.json', 'xhooks/a', 'conf/a/b/other.json', 'git-hooks/x', 'migrations/1.sql']) assert.equal(hit(p), false, p);
+  // 三種萬用字元以外一律照字面：跟物件內建屬性同名的名字也一樣（#168 r6 R6-2）
+  for (const [n, p, want] of [['constructor', 'constructor/x', true], ['toString', 'tostring', true], ['__proto__', '__proto__/a', true], ['a.b', 'axb', false], ['hasOwnProperty*', 'hasownproperty-x', true]]) assert.equal(lock.namedMatch(n, p), want, `${n} ${p}`);
+  // 判不出：只有白話、沒有一串寫出路徑（含 / . *）的
+  for (const w of ['改到禁區清單：整份Dockerfile', '改到禁區清單：PR 先問 B1']) assert.equal(lock.a5Named(a5Of(w)), null, w);
   const named = lock.a5Named(JSON.stringify(readSettings()));
   if (named === null) { t.skip('這棵樹設定的 A5 那一列沒寫「改到禁區清單」算哪些檔（假設定或還沒填）：只核了固定提醒那幾樣與讀法'); return; }
   // 靜態名單是地板（設定讀不到時也守得住共用的那幾樣）：A5 那一列點名的共用檔都要在上面
