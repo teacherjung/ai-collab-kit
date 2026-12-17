@@ -682,7 +682,8 @@ function parseRouteFiles(text) {
 }
 
 /** 平台的檔名能不能原樣拿來分類：相對路徑、用 / 分段、每一段非空且不是 . 或 ..、沒有反斜線與控制字元。 */
-const rawPathOk = (p) => typeof p === 'string' && p !== '' && !/[\\\u0000-\u001f\u007f]/u.test(p) && p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+const rawPathOk = (p) => typeof p === 'string' && p !== '' && ![...p].some((c) => c === '\\' || c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
+  && p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
 
 /**
  * 動到就照一般流程的共用檔（Fable 裁示：「同步指令固定提醒的那 5 樣，加上專案設定 A5 那一列列的檔」；#168 r1 R1-3）：
