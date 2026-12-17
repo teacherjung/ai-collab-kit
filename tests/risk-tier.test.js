@@ -355,7 +355,7 @@ test('⑭掃描表：對上「掃」的列、或一列都沒對上就掃；只�
   const scanOf = (paths, table = SCAN) => run('7', { settings: { ...settings, scanPaths: table }, platform: fake(paths.map((p) => f(p))) });
   const docsOnly = scanOf(['docs/a.md']);
   assert.equal(docsOnly.result.scan, false, docsOnly.lines.join('\n'));
-  assert.match(docsOnly.lines.join('\n'), /掃描：不掃（照掃描表，每個路徑都只對上「不掃」那幾列）；實作者或裁示者依 D4 往重調的仍要掃（G1）。/u);
+  assert.match(docsOnly.lines.join('\n'), /掃描：不掃（照掃描表，每個路徑都只對上「不掃」那幾列）；依 D4 往重調、或內容碰到升級條件的仍要掃：PR說明的「風險級別」寫「碰到升級條件」，或送掃描時帶 --tier（G1）。/u);
   const tool = scanOf(['docs/a.md', 'tools/x.js']);
   assert.equal(tool.result.scan, true);
   assert.match(tool.lines.join('\n'), /掃描：掃（照掃描表；對上要掃那幾列的：tools\/x\.js）/u);
@@ -384,6 +384,7 @@ test('⑮掃描表沒登記、整張未設定或壞了：都算要掃並說出�
     ['沒以 ^ 開頭', { families: [{ pattern: 'docs/', scan: '不掃' }] }, /沒以 \^ 開頭/u],
     ['掃不掃寫錯', { families: [{ pattern: '^docs/', scan: '看情況' }] }, /只准 掃／不掃/u],
     ['不是合法正規式', { families: [{ pattern: '^docs/(', scan: '不掃' }] }, /不是合法正規式/u],
+    ['混著未設定', { families: [{ pattern: '未設定', scan: '未設定' }, { pattern: '^docs/(', scan: '不掃' }] }, /有 1 筆還是「未設定」、其餘填了/u],
   ]) {
     const r = scanOf({ scanPaths: table });
     assert.equal(r.code, 0, what);

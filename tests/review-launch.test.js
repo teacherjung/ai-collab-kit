@@ -1593,8 +1593,8 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
     ],
     owner: 'Boss',
     scanner: scannerCfg,
-    // 掃不掃照掃描表（G1；擁有者 2026-12-17）：tools/ 要掃、docs/ 不掃
-    scanPaths: { families: [{ pattern: '^tools/', scan: '掃', why: '程式' }, { pattern: '^docs/', scan: '不掃', why: '說明' }] },
+    // 掃不掃照掃描表（G1；擁有者 2026-12-17）：tools/ 的程式要掃、tools/ 的說明與 docs/ 不掃（tools/ 在風險表是高：高風險卻不掃的那一種）
+    scanPaths: { families: [{ pattern: '^tools/.*\\.js$', scan: '掃', why: '程式' }, { pattern: '^tools/.*\\.md$', scan: '不掃', why: '說明' }, { pattern: '^docs/', scan: '不掃', why: '說明' }] },
   });
   const baseAns = answersFor(r);
   const usable = s.participants.map((p) => p.id);
@@ -1732,8 +1732,29 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
     });
     assert.equal(unregistered.code, 0, unregistered.lines.join('\n'));
     assert.match(unregistered.lines.join('\n'), /掃不掃：照掃描表要掃/u);
+    assert.match(unregistered.lines.join('\n'), /掃描：掃——專案設定沒登記掃描表（scanPaths），判不出＝掃/u, '分級腳本的掃描診斷要照搬，不只印一句要掃（#167 掃描第 5 條）');
     assert.equal(main(['--scan-close', '7', '--dir', unregisteredDir], { settings: noTable }).code, 0);
     fs.rmSync(unregisteredDir, { recursive: true, force: true });
+
+    // 依檔案已是高風險、掃描表卻判不掃（tools/notes.md）：沒得往上調，靠「碰到升級條件」或 --tier 宣告才掃（#167 掃描第 1 條）
+    const highNoScan = [{ path: 'tools/notes.md', status: 'modified', previousPath: null }];
+    const withBody = (body) => fakePlatform({ ...withPass, changedFiles: highNoScan, change: { ...withPass.change, body: `${BODY}${body}` } });
+    const plainHigh = main(['--scan', '7', '--dir', dir], { settings: s, platform: withBody('- **風險級別**：高（照風險表）\n'), cwd: r.dir });
+    assert.equal(plainHigh.code, 2, plainHigh.lines.join('\n'));
+    assert.match(plainHigh.lines.join('\n'), /未執行：掃描表判不掃/u);
+    const negated = main(['--scan', '7', '--dir', dir], { settings: s, platform: withBody('- **風險級別**：高（照風險表；沒碰到升級條件）\n'), cwd: r.dir });
+    assert.equal(negated.code, 2, '「沒碰到升級條件」不算宣告');
+    for (const [what, argv, body, why] of [
+      ['PR說明寫碰到升級條件', [], '- **風險級別**：高（碰到升級條件：放寬既有考題）\n', /掃不掃：照掃描表不掃，但PR說明的「風險級別」寫碰到升級條件（實作者依 D4 宣告），照 G1 也掃/u],
+      ['帶 --tier 高', ['--tier', '高'], '- **風險級別**：高（照風險表）\n', /掃不掃：照掃描表不掃，但帶了 --tier 高（實作者依 D4 宣告），照 G1 也掃/u],
+    ]) {
+      const declaredDir = tmp('scan-declared-');
+      const out = main(['--scan', '7', ...argv, '--dir', declaredDir], { settings: s, platform: withBody(body), cwd: r.dir });
+      assert.equal(out.code, 0, `${what}：${out.lines.join('\n')}`);
+      assert.match(out.lines.join('\n'), why, what);
+      assert.equal(main(['--scan-close', '7', '--dir', declaredDir], { settings: s }).code, 0);
+      fs.rmSync(declaredDir, { recursive: true, force: true });
+    }
 
     // (d) 指定複審者尚未對當版貼通過 → 拒絕開樹
     const noPass = main(['--scan', '7', '--dir', dir], {

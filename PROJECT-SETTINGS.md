@@ -185,10 +185,13 @@ default 是全專案預設路由；其餘識別值只供明列範圍。依裁示
 | \^tests\/\(helpers\/\|manifest\\\.json\$\) | 掃 | 考題共用的夾具、空白設定範本與考題清單 |
 | \^\(rules\\\.json\|RULES\\\.md\|AGENTS\\\.md\|settings\\\.json\|PROJECT\-SETTINGS\\\.md\)\$ | 掃 | G1〜G3 在規矩本文、AI 指示檔、閘與掃描者的登記 |
 | \^templates\/\(review\-request\|review\-fixed\-dimensions\|scan\-record\|verdict\-header\|self\-review\|third\-round\-self\-check\|ruling\-record\|pr\-body\)\\\.md\$ | 掃 | 送審與掃描提示、結論與裁示的形狀、協作欄位（AI 照著做、閘照著讀） |
+| \^\(tools\|tests\)\/\(week\-digest\|check\-progress\-summary\|downstream\-lag\)\(\\\.test\)\?\\\.js\$ | 掃 | 對外連線（用 gh 問平台），本週成果產生器還寫倉庫外的檔 |
+| \^\(tools\|tests\)\/\(build\-rules\|rules\-length\|file\-names\|ignore\-lists\)\(\\\.test\)\?\\\.js\$ | 掃 | 規矩本文的產生器與字數上限、檔名與忽略清單的守門考題（雲端必要檢查） |
+| \^manual\/\[\^\/\]\+\\\.js\$ | 掃 | 說明書網頁的產生器與它的考題（產生要公開的網頁） |
 | \^\(README\|BACKLOG\|GLOSSARY\|MACHINES\)\\\.md\$ | 不掃 | 說明文字 |
 | \^\(\(cases\|docs\)\/\.\+\\\.md\|cases\/index\\\.json\|manual\/\(handbook\|plain\)\\\.md\)\$ | 不掃 | 案例、說明與說明書網頁的文字（只列文字檔：這幾個資料夾裡新增或改到的程式檔，包括說明書的產生器，照「沒列到的算要掃」） |
 | \^templates\/\(code\-pitfalls\|progress\-report\|publish\-checklist\)\\\.md\$ | 不掃 | 說明文字的範本 |
-| \^\(tools\|tests\)\/\(build\-rules\|build\-casebook\-index\|backlog\-touch\|check\-progress\-summary\|downstream\-lag\|stale\-text\|tidy\-list\|week\-digest\|casebook\|rules\-length\|signposts\|file\-names\)\(\\\.test\)\?\\\.js\$ | 不掃 | 產生器與只列不擋的工具，不碰權限、資料、閘 |
+| \^\(tools\|tests\)\/\(build\-casebook\-index\|backlog\-touch\|stale\-text\|tidy\-list\|casebook\|signposts\)\(\\\.test\)\?\\\.js\$ | 不掃 | 只讀本機、只列不擋的工具與案例簿索引的產生器：不碰權限、資料、閘，也不對外連線 |
 
 快速通道（AI）收的檔（規矩 F12；分級腳本照這三張判，有一張是「未設定」＝不走；不掃描、複審者第 1 輪起只核差異）：
 

@@ -200,7 +200,10 @@ function build(data) {
   out.push('| 路徑家族（正規式） | 掃不掃 | 為什麼 |', '|---|---|---|');
   const scanFamilies = data.scanPaths === undefined ? [{ pattern: '未設定', scan: '未設定', why: '未設定' }] : (data.scanPaths || {}).families;
   // 空表跟壞表同一種：分級腳本讀到會當壞表、全部算要掃，這裡先擋下來，不印一張沒有列的表
-  if (!Array.isArray(scanFamilies) || !scanFamilies.length) throw new Error('掃描表（scanPaths.families）要是不空的陣列；沒登記就整段拿掉或填「未設定」');
+  // 沒登記就填一筆「未設定」：整段拿掉雖然分級腳本照樣當沒登記（算要掃），設定形狀那一題會擋（#167 掃描第 3 條）
+  if (!Array.isArray(scanFamilies) || !scanFamilies.length) throw new Error('掃描表（scanPaths.families）要是不空的陣列；還沒登記就留空白範本那一筆「未設定」');
+  const unsetRows = scanFamilies.filter((f) => f && typeof f === 'object' && (f.pattern === '未設定' || f.scan === '未設定')).length;
+  if (unsetRows && unsetRows < scanFamilies.length) throw new Error('掃描表有幾筆還是「未設定」、其餘填了：要嘛整張填好，要嘛整張留「未設定」');
   for (const f of scanFamilies) {
     if (!f || typeof f !== 'object') throw new Error('掃描表有一筆不是物件');
     if (f.pattern !== '未設定') {

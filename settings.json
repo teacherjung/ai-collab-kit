@@ -451,6 +451,21 @@
     "why": "送審與掃描提示、結論與裁示的形狀、協作欄位（AI 照著做、閘照著讀）"
    },
    {
+    "pattern": "^(tools|tests)/(week-digest|check-progress-summary|downstream-lag)(\\.test)?\\.js$",
+    "scan": "掃",
+    "why": "對外連線（用 gh 問平台），本週成果產生器還寫倉庫外的檔"
+   },
+   {
+    "pattern": "^(tools|tests)/(build-rules|rules-length|file-names|ignore-lists)(\\.test)?\\.js$",
+    "scan": "掃",
+    "why": "規矩本文的產生器與字數上限、檔名與忽略清單的守門考題（雲端必要檢查）"
+   },
+   {
+    "pattern": "^manual/[^/]+\\.js$",
+    "scan": "掃",
+    "why": "說明書網頁的產生器與它的考題（產生要公開的網頁）"
+   },
+   {
     "pattern": "^(README|BACKLOG|GLOSSARY|MACHINES)\\.md$",
     "scan": "不掃",
     "why": "說明文字"
@@ -466,9 +481,9 @@
     "why": "說明文字的範本"
    },
    {
-    "pattern": "^(tools|tests)/(build-rules|build-casebook-index|backlog-touch|check-progress-summary|downstream-lag|stale-text|tidy-list|week-digest|casebook|rules-length|signposts|file-names)(\\.test)?\\.js$",
+    "pattern": "^(tools|tests)/(build-casebook-index|backlog-touch|stale-text|tidy-list|casebook|signposts)(\\.test)?\\.js$",
     "scan": "不掃",
-    "why": "產生器與只列不擋的工具，不碰權限、資料、閘"
+    "why": "只讀本機、只列不擋的工具與案例簿索引的產生器：不碰權限、資料、閘，也不對外連線"
    }
   ]
  },

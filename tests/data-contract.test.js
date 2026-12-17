@@ -279,6 +279,7 @@ test('設定資料的每一條契約，各有一發壞資料釘著', () => {
     ['掃描表的樣式不是合法正規式', mutateS((d) => { d.scanPaths = { families: [{ pattern: '^lib/(', scan: '掃', why: '程式' }] }; })],
     ['掃描表有一筆不是物件', mutateS((d) => { d.scanPaths = { families: ['^lib/'] }; })],
     ['掃描表是空的', mutateS((d) => { d.scanPaths = { families: [] }; })],
+    ['掃描表混著未設定與填好的', mutateS((d) => { d.scanPaths = { families: [{ pattern: '未設定', scan: '未設定', why: '未設定' }, { pattern: '^lib/', scan: '掃', why: '程式' }] }; })],
     ['掃描表沒有 families', mutateS((d) => { d.scanPaths = {}; })],
     ['快速通道（AI）的清單不是陣列', mutateS((d) => { d.fastLane = { ai: { files: '^BACKLOG', commentOnly: [], never: [] } }; })],
     ['快速通道（AI）的樣式沒以 ^ 開頭', mutateS((d) => { d.fastLane = { ai: { files: ['BACKLOG\\.md$'], commentOnly: [], never: [] } }; })],
@@ -293,6 +294,7 @@ test('設定資料的每一條契約，各有一發壞資料釘著', () => {
 test('設定的值域清單本身沒有被偷偷放寬', () => {
   assert.deepEqual(settings.STATES, ['未移植', '已安裝未啟用', '已啟用']);
   assert.deepEqual(settings.RISK_TIERS, ['高', '中', '低']);
+  assert.deepEqual(settings.SCAN_CHOICES, ['掃', '不掃']);
 });
 
 test('掃描設定：設定頁的字逐字釘住（識別值、模型與推理、來源字串與啟動指令樣板）', () => {

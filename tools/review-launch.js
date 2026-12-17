@@ -2407,9 +2407,14 @@ function scanLaunch(changeArg, { scanner: scannerArg = null, tier: tierArg = nul
     throw new LaunchError('這一支走快速通道（AI），照 G1、F12 不掃描（PR說明的「### 複審後掃」下寫「未執行：快速通道（AI）」）');
   }
   // 掃不掃照掃描表（G1；擁有者 2026-12-17「用 Codex 寬版」）：分級腳本照動到的路徑判，沒登記或壞表都算要掃；
-  // 實作者或裁示者依 D4 往重調（PR說明的「風險級別」或 --tier 比依檔案算的重）的也掃——往重調多半就是內容碰到了表看不出來的類別
+  // 實作者或裁示者依 D4 往重調（PR說明的「風險級別」或 --tier 比依檔案算的重）的也掃——往重調多半就是內容碰到了表看不出來的類別。
+  // 依檔案已經是最重那一級時沒得往上調（#167 掃描第 1 條：只改掃描表判不掃、風險表卻是高的檔，內容碰到升級條件就掃不到），
+  // 所以「風險級別」欄寫「碰到升級條件」（前面不是沒／沒有／未／不），或帶了 --tier，也算實作者依 D4 宣告、照掃——多掃一次不會出事
   const raised = TIER_ORDER.indexOf(tier) < TIER_ORDER.indexOf(fileTier);
-  const scanWhy = risk.result.scan === true ? '照掃描表要掃' : raised ? `照掃描表不掃，但依 D4 從${fileTier}往重調成${tier}，照 G1 也掃` : null;
+  const declared = /(?<!沒有?|未|不)碰到升級條件/u.test(bodyTierRaw) ? 'PR說明的「風險級別」寫碰到升級條件' : tierArg ? `帶了 --tier ${tierArg}` : null;
+  const scanWhy = risk.result.scan === true ? '照掃描表要掃'
+    : raised ? `照掃描表不掃，但依 D4 從${fileTier}往重調成${tier}，照 G1 也掃`
+      : declared ? `照掃描表不掃，但${declared}（實作者依 D4 宣告），照 G1 也掃` : null;
   if (!scanWhy) {
     throw new LaunchError('這一支照掃描表不掃描（PR說明的「### 複審後掃」下寫「未執行：掃描表判不掃」）');
   }
@@ -2518,6 +2523,8 @@ function scanLaunch(changeArg, { scanner: scannerArg = null, tier: tierArg = nul
   const lines = [
     `掃描準備｜變更 ${id}｜掃描者 ${scanner}（來源 ${spec.source}）｜掃 ${head.slice(0, 7)}｜基底 ${change.baseBranch} 的 ${base.slice(0, 7)}`,
     `  風險級別：${tier}｜掃不掃：${scanWhy}｜依據的複審通過留言：${passCommentLink}`,
+    // 掃描表沒登記、壞了、有沒列到的路徑：分級腳本印的那幾行照搬，不只印一句「要掃」（#167 掃描第 5 條）
+    ...risk.lines.filter((l) => /^  (?:⚠️ )?(?:掃描：|沒列在掃描表)/u.test(l)),
     `  掃描樹：${tree}（HEAD ${head.slice(0, 7)}）`,
     `  掃描提示：${promptFile}（照 templates/scan-record.md 填好）`,
     fetched ? null : '  ⚠️ git fetch 沒成功：本機已經有這兩顆版本，照樣開了掃描樹。',

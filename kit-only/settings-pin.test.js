@@ -142,14 +142,17 @@ test('套件自己的掃描表照擁有者裁的類別判（G1；2026-12-17「�
   const listedScan = (p) => { const h = classifyScan([p], table).hits[0]; return h.known && h.scan; };
   for (const p of ['package.json', '.github/workflows/ci.yml', 'tools/forbidden-tools.js', 'tools/review-launch.js', 'tools/gates/check-stacked.js',
     'tools/merge.js', 'tools/risk-tier.js', 'tools/platform.js', 'rules.json', 'RULES.md', 'AGENTS.md', 'settings.json', 'templates/review-request.md', 'templates/scan-record.md',
-    'templates/hook-claude.json', 'templates/ci-github.yml', 'tests/helpers/unfilled-settings.json', 'kit-only/settings-pin.test.js']) assert.equal(listedScan(p), true, `${p} 要明確列在要掃的那幾列`);
+    'templates/hook-claude.json', 'templates/ci-github.yml', 'tests/helpers/unfilled-settings.json', 'kit-only/settings-pin.test.js',
+    // #167 掃描第 2 條：對外連線（gh）的工具、規矩產生器與守門考題、說明書產生器都要掃
+    'tools/week-digest.js', 'tools/check-progress-summary.js', 'tests/check-progress-summary.test.js', 'tools/downstream-lag.js', 'tools/build-rules.js',
+    'tests/rules-length.test.js', 'tests/file-names.test.js', 'tests/ignore-lists.test.js', 'manual/build.js', 'manual/build.verify.js']) assert.equal(listedScan(p), true, `${p} 要明確列在要掃的那幾列`);
   assert.equal(scans('tools/brand-new.js'), true, '沒列到的新程式檔算要掃');
   // 說明資料夾只免掃文字檔：在那裡新增的程式檔、說明書的產生器照「沒列到的算要掃」（#167 r1 R1：原本整個資料夾不掃，連新程式也不掃）
   for (const p of ['docs/new-check.js', 'manual/new-check.js', 'cases/x.js', 'manual/build.js', 'manual/build.verify.js', 'docs/sub/x.json']) {
     assert.equal(scans(p), true, `${p} 是說明資料夾裡的非文字檔，要掃`);
   }
   assert.deepEqual(classifyScan(['tools/brand-new.js'], table).unknown, ['tools/brand-new.js']);
-  for (const p of ['README.md', 'BACKLOG.md', 'GLOSSARY.md', 'MACHINES.md', 'cases/x.md', 'docs/x.md', 'manual/plain.md', 'tools/week-digest.js', 'tests/tidy-list.test.js', 'templates/progress-report.md']) {
+  for (const p of ['README.md', 'BACKLOG.md', 'GLOSSARY.md', 'MACHINES.md', 'cases/x.md', 'docs/x.md', 'manual/plain.md', 'tools/tidy-list.js', 'tests/tidy-list.test.js', 'tools/stale-text.js', 'templates/progress-report.md']) {
     assert.equal(scans(p), false, `${p} 不掃`);
   }
 });

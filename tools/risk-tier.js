@@ -79,7 +79,10 @@ function scanTableOf(settings) {
   const t = (settings || {}).scanPaths;
   if (t === undefined) return null;
   if (!t || typeof t !== 'object' || !Array.isArray(t.families) || !t.families.length) return { broken: 'scanPaths.families 要是不空的陣列' };
-  if (t.families.some((f) => f && (f.pattern === UNSET || f.scan === UNSET))) return null;
+  const unset = t.families.filter((f) => f && (f.pattern === UNSET || f.scan === UNSET)).length;
+  if (unset === t.families.length) return null;
+  // 混著「未設定」跟填好的列＝壞表（#167 掃描第 5 條：原本有一筆未設定就當沒登記，蓋掉同一張表裡別筆寫壞的原因）
+  if (unset) return { broken: `有 ${unset} 筆還是「未設定」、其餘填了` };
   const families = [];
   for (const f of t.families) {
     if (!f || typeof f.pattern !== 'string' || !f.pattern.startsWith('^')) return { broken: `有一筆樣式沒以 ^ 開頭（${JSON.stringify(f && f.pattern)}）` };
@@ -266,7 +269,7 @@ function run(changeId, { settings = readSettings(), platform = { ask }, git = gi
     const known = s.hits.filter((h) => h.scan && h.known).map((h) => h.path);
     lines.push(scan
       ? `  掃描：掃（照掃描表${known.length ? `；對上要掃那幾列的：${few(known)}` : ''}）——複審者首次「通過」後、轉正式前起一次（G1）。`
-      : '  掃描：不掃（照掃描表，每個路徑都只對上「不掃」那幾列）；實作者或裁示者依 D4 往重調的仍要掃（G1）。');
+      : '  掃描：不掃（照掃描表，每個路徑都只對上「不掃」那幾列）；依 D4 往重調、或內容碰到升級條件的仍要掃：PR說明的「風險級別」寫「碰到升級條件」，或送掃描時帶 --tier（G1）。');
     if (s.unknown.length) lines.push(`  ⚠️ 沒列在掃描表上的路徑算要掃（G1）：${few(s.unknown)}——改表的人要核對它們該不該掃。`);
   }
   const laneTable = fastLaneTableOf(settings);
