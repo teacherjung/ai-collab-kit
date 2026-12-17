@@ -636,7 +636,10 @@ test('⑨隔離箱共用子程序的實際接線：execution.json 記下的期�
   assert.match(fs.readFileSync(outFile, 'utf8'), /^🔍 掃描結果/u, hint);
   const before = fs.readFileSync(path.join(scanDir, 'execution.json'));
   const retryOut = path.join(scanDir, 'retry.log');
-  const again = await rl.runAgyExec(args(retryOut), { ...deps, spawnChild: () => assert.fail(`已有發射紀錄不可再起程序；${hint}`) });
+  // 回呼裡丟的錯會被 runBoxChild 吞成「啟動失敗」、照樣退 2，所以在回呼外面數有沒有走到起程序那一步（#162 r1 R1）
+  let retrySpawns = 0;
+  const again = await rl.runAgyExec(args(retryOut), { ...deps, spawnChild: () => { retrySpawns += 1; throw new Error(`已有發射紀錄不可再起程序；${hint}`); } });
+  assert.equal(retrySpawns, 0, `已有發射紀錄就不能走到起程序那一步；${hint}`);
   assert.equal(again.code, 2, hint);
   assert.equal(fs.existsSync(retryOut), false, hint);
   assert.deepEqual(fs.readFileSync(path.join(scanDir, 'execution.json')), before, hint);
