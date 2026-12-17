@@ -2,12 +2,12 @@
 // 開工與送審前體檢總表（規矩 D1、F6、K5、D4、F11、G1）：把開工前與送審前散在多支的唯讀檢查與 AI 座位體檢收成一鍵執行；只列不擋。
 //
 // 為什麼：開工前要跑 pending-rulings、backlog-touch、downstream-lag，送審前還要再跑 backlog-touch、stale-text、risk-tier，
-// 多家 AI 協作時還要確認本機各家 CLI 執行檔（與 Grok 盒外憑證檔）在不在。散成 5〜6 條指令時容易漏跑其中一條；
+// 多家 AI 協作時還要確認本機各家 CLI 執行檔（與隔離箱要用的專用登入檔）在不在。散成 5〜6 條指令時容易漏跑其中一條；
 // 收成單一入口，不傳變更編號跑開工前項目、傳變更編號一併跑送審前項目，各支原本的獨立工具與判斷邏輯維持原樣不重複實作。
 //
 // 誠實劃界（規矩 K3）：
 //   ①這支只是唯讀總表，不是合併閘；個別項目（待裁、待辦、下游落後、舊文字、風險分級）的守不到範圍見各支工具檔頭；
-//   ②AI 座位體檢預設只看設定裡登記的啟動指令執行檔在不在（以及走 --grok-exec 時盒外 ~/.grok/auth.json、走 --agy-exec 時箱子專用登入檔是否為一般檔案），
+//   ②AI 座位體檢預設只看設定裡登記的啟動指令執行檔在不在（以及走 --agy-exec 時箱子專用登入檔是否為一般檔案；走 2026-12-17 拆掉的 --grok-exec 的指令直接報「不能用」），
 //     絕不讀取或印出憑證內容，也不發網路請求驗權杖有沒有過期，也不實際起任何一家 CLI：座位起不起得來，要到正式送審或掃描那一次才知道。
 //
 // 退出碼：0＝所有執行的項目都順利算完（含「0 筆命中」、C1 黃燈提醒、座位缺執行檔的提醒）／2＝參數不對，或任一子工具算不出來（如設定未填、平台問不到、基準版本找不到）。⚠️ 不是閘。
@@ -104,7 +104,6 @@ function buildSearchDirs({ env = process.env, homedir = os.homedir() } = {}) {
     '/opt/homebrew/bin',
     '/usr/local/bin',
     home ? path.join(home, '.local', 'bin') : '',
-    home ? path.join(home, '.grok', 'bin') : '',
   ].filter(Boolean);
   return [...new Set([...String((env && env.PATH) || '').split(path.delimiter).filter(Boolean), ...extra])];
 }
@@ -137,16 +136,20 @@ function defaultWhich(bin, { env = process.env, homedir = os.homedir(), fsImpl =
   return null;
 }
 
-/** 從 command 樣板擷取要檢查的 CLI 執行檔（保留明確路徑），以及是否走 --grok-exec 沙盒通道。 */
+/**
+ * 從 command 樣板擷取要檢查的 CLI 執行檔（保留明確路徑），以及是否走 --agy-exec 隔離箱。
+ * 走 --grok-exec 的回 retiredExec：那個執行器 2026-12-17 隨 Grok 座位退役拆掉了，送審產生器當成不認得的參數；
+ * 不照一般指令解析，免得把開頭的 node 報成「就緒」。
+ */
 function extractCommandSpec(command) {
   const text = String(command || '').trim();
-  if (!text || text === UNSET) return { bin: null, usesGrokExec: false };
+  if (!text || text === UNSET) return { bin: null };
   if (/(?:^|[\s/\\])review-launch\.js(?:\s+[^\n]*?)?\s+--grok-exec(?=\s|$)/u.test(text)) {
-    return { bin: 'grok', usesGrokExec: true };
+    return { bin: null, retiredExec: '--grok-exec' };
   }
   if (/(?:^|[\s/\\])review-launch\.js(?:\s+[^\n]*?)?\s+--agy-exec(?=\s|$)/u.test(text)) {
     const ver = text.match(/\s--agy-version\s+(\d+\.\d+\.\d+)(?=\s|$)/u);
-    return ver ? { bin: 'agy', usesGrokExec: false, usesAgyExec: true, agyVersion: ver[1] } : { bin: 'agy', usesGrokExec: false, usesAgyExec: true };
+    return ver ? { bin: 'agy', usesAgyExec: true, agyVersion: ver[1] } : { bin: 'agy', usesAgyExec: true };
   }
   const segments = text.split(/\s*(?:&&|;)\s*/u).map((s) => s.trim()).filter(Boolean);
   for (const seg of segments) {
@@ -159,10 +162,10 @@ function extractCommandSpec(command) {
     const first = tokens[idx].replace(/^['"]|['"]$/gu, '');
     const base = path.basename(first);
     if (base === 'cd' || base === 'export') continue;
-    if (!first || first.startsWith('-') || first.startsWith('{')) return { bin: null, usesGrokExec: false };
-    return { bin: first, usesGrokExec: false };
+    if (!first || first.startsWith('-') || first.startsWith('{')) return { bin: null };
+    return { bin: first };
   }
-  return { bin: null, usesGrokExec: false };
+  return { bin: null };
 }
 
 /** 收集設定裡登記的 reviewers 與 scanner 座位清單。 */
@@ -194,7 +197,7 @@ function collectSeats(settings = {}) {
     }
     const roles = ['複審候選'];
     const commands = [r.command];
-    // 這一列自己的掃描指令（--scanner 指名它時用的那一份）也收進體檢：掃描走隔離執行器（--grok-exec、--agy-exec）而複審不走的列，
+    // 這一列自己的掃描指令（--scanner 指名它時用的那一份）也收進體檢：掃描走隔離執行器（例如 --agy-exec）而複審不走的列，
     // 只看複審指令就查不到隔離執行器起的那一支執行檔與憑證（理財 FIN-063）。
     if (filled(r.scanCommand)) {
       roles.push('掃描候選');
@@ -231,17 +234,13 @@ function collectSeats(settings = {}) {
 }
 
 /**
- * 檢查設定裡登記的 AI 座位（複審者名單 + 掃描者）在本機的 CLI 執行檔與必要盒外憑證檔狀態。
+ * 檢查設定裡登記的 AI 座位（複審者名單 + 掃描者）在本機的 CLI 執行檔與隔離箱專用登入檔狀態。
  * 唯讀、只列不擋（退出碼永遠 0），絕不讀取或輸出憑證檔內容。
  */
 function checkSeats(settings = {}, {
   which,
   env = process.env,
   homedir = os.homedir(),
-  authFile = path.join(homedir || os.homedir(), '.grok', 'auth.json'),
-  grokBin = path.basename(path.dirname(authFile)) === '.grok'
-    ? path.join(path.dirname(authFile), 'bin', 'grok')
-    : path.join(homedir || os.homedir(), '.grok', 'bin', 'grok'),
   agyBin = null,
   agyLoginHome = path.join(homedir || os.homedir(), AGY_LOGIN_HOME_REL),
   fsImpl = fs,
@@ -266,11 +265,16 @@ function checkSeats(settings = {}, {
   const results = [];
   for (const seat of seats.values()) {
     const specs = seat.commands.map((c) => extractCommandSpec(c));
-    const usesGrokExec = specs.some((s) => s.usesGrokExec);
     const usesAgyExec = specs.some((s) => s.usesAgyExec);
+    const retired = specs.find((s) => s.retiredExec);
+    if (retired) {
+      lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚠️ 啟動指令走已拆掉的 ${retired.retiredExec}（Grok 座位 2026-12-16 起退役），這個座位起不來`);
+      results.push({ participant: seat.participant, bin: null, binPath: null, authReady: null, ok: false });
+      continue;
+    }
     if (!specs.length || specs.some((s) => !s.bin)) {
       lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：⚠️ 啟動指令未填或無法解析執行檔`);
-      results.push({ participant: seat.participant, bin: null, binPath: null, usesGrokExec, authReady: null, ok: false });
+      results.push({ participant: seat.participant, bin: null, binPath: null, authReady: null, ok: false });
       continue;
     }
     // agy 凍結副本跟執行器同一判準：從家目錄起逐層查，哪一層是符號連結都算沒有（連回會自己更新的那一份等於沒凍結）
@@ -286,9 +290,9 @@ function checkSeats(settings = {}, {
     const checkTargets = [];
     const seenTargetKeys = new Set();
     for (const s of specs) {
-      // 隔離執行器起的是固定位置的執行檔（Grok：~/.grok/bin/grok；agy：指令帶的 --agy-version 那一版的凍結副本），不照 PATH 找
+      // 隔離執行器起的是固定位置的執行檔（agy：指令帶的 --agy-version 那一版的凍結副本），不照 PATH 找
       const agyFixed = agyBin || (s.agyVersion ? agyPinnedBin(s.agyVersion, homedir || os.homedir()) : 'agy 凍結副本（指令沒帶 --agy-version 或不是「主.次.修」三段數字）');
-      const fixedBin = s.usesGrokExec ? grokBin : (s.usesAgyExec ? agyFixed : null);
+      const fixedBin = s.usesAgyExec ? agyFixed : null;
       const key = fixedBin ? `fixed:${fixedBin}` : `std:${s.bin}`;
       if (seenTargetKeys.has(key)) continue;
       seenTargetKeys.add(key);
@@ -304,17 +308,6 @@ function checkSeats(settings = {}, {
     const binPath = allBinsOk ? [...new Set(checkTargets.map((r) => r.path))].join('、') : null;
     let authReady = null;
     let authNote = '';
-    if (usesGrokExec) {
-      try {
-        const st = fsImpl.lstatSync(authFile);
-        authReady = st.isFile() && !st.isSymbolicLink();
-      } catch {
-        authReady = false;
-      }
-      authNote = authReady
-        ? '；Grok 盒外憑證檔就緒（僅驗一般檔案存在，不讀內容）'
-        : `；⚠️ 找不到 Grok 盒外憑證一般檔案（${authFile}）`;
-    }
     if (usesAgyExec) {
       // 跟隔離執行器同一支查法（lstatChain）：從登入資料夾起逐層查，哪一層是連結都不算就緒
       let agyLogin = 'missing';
@@ -324,7 +317,7 @@ function checkSeats(settings = {}, {
         // 讀不到＝沒登入：維持「不在」
       }
       const agyLoginReady = agyLogin === 'file';
-      authReady = authReady !== false && agyLoginReady;
+      authReady = agyLoginReady;
       authNote += agyLoginReady
         ? '；Antigravity 箱子專用登入就緒（僅驗一般檔案存在，不讀內容）'
         : agyLogin === 'dir-not-real'
@@ -336,7 +329,7 @@ function checkSeats(settings = {}, {
       ? `執行檔 ${bin} 就緒（${binPath}）`
       : `⚠️ 找不到執行檔 ${bin}（輪到此座位時請先確認安裝與 PATH）`;
     lines.push(`  ・${seat.participant}（${seat.source}｜${seat.model}／${seat.effort}）：${binNote}${authNote}`);
-    results.push({ participant: seat.participant, bin, binPath: binPath || null, usesGrokExec, authReady, ok });
+    results.push({ participant: seat.participant, bin, binPath: binPath || null, authReady, ok });
   }
   return { code: 0, lines, seats: results };
 }
@@ -350,7 +343,6 @@ async function run(argv = [], {
   platform = { ask },
   cwd = process.cwd(),
   which,
-  authFile,
   fsImpl,
   runners = {},
 } = {}) {
@@ -419,7 +411,7 @@ async function run(argv = [], {
     tasks.push({
       id: 'seats',
       title: '參與 AI 座位體檢（F11、G1）',
-      exec: async () => (runners.seats || checkSeats)(settings, { which, authFile, fsImpl }),
+      exec: async () => (runners.seats || checkSeats)(settings, { which, fsImpl }),
     });
   }
 
