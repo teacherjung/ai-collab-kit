@@ -908,7 +908,7 @@ test('--route 的一般流程名單：這棵樹的設定 A5 那一列「改到�
   for (const p of ['Dockerfile', 'DOCKERFILE', 'scripts/git-hooks/x', 'db/migrations/1.sql', 'lib/a/b.js', 'tools/a.js', 'TOOLS/A.JS', 'hooks/a/b/c', 'seeds/v2/fixtures/a.json',
     'conf/key.json', 'conf/a/b/key.json', 'a+b@c.js', 'root.cfg', '說明.md', '資料夾/x.js', 'lib2/x', 'constructor', 'constructor/x', 'tostring/a']) assert.equal(hit(p), true, p);
   // 其實是另一個名字的不算：前面接著名字或「名字/」、後面接著名字或副檔名
-  for (const p of ['x/Dockerfile', 'Dockerfile.bak', 'scripts/x', 'db/x.sql', 'libx/a.js', 'a.js', 'tools/a.jsx', 'seeds/v2/a.json', 'xhooks/a', 'conf/a/b/other.json', 'git-hooks/x', 'migrations/1.sql']) assert.equal(hit(p), false, p);
+  for (const p of ['x/Dockerfile', 'Dockerfile.bak', 'scripts/x', 'db/x.sql', 'libx/a.js', 'a.js', 'tools/a.jsx', 'seeds/v2/a.json', 'xhooks/a', 'conf/a/b/other.json', 'git-hooks/x', 'migrations/1.sql', 'oot.cfg', 'ockerfile', 'ib/a.js']) assert.equal(hit(p), false, p);
   // 三種萬用字元以外一律照字面：跟物件內建屬性同名的名字也一樣（#168 r6 R6-2）
   for (const [n, p, want] of [['constructor', 'constructor/x', true], ['toString', 'tostring', true], ['__proto__', '__proto__/a', true], ['a.b', 'axb', false], ['hasOwnProperty*', 'hasownproperty-x', true]]) assert.equal(lock.namedMatch(n, p), want, `${n} ${p}`);
   // 判不出：只有白話、沒有一串寫出路徑（含 / . *）的
