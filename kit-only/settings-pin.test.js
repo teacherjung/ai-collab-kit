@@ -128,6 +128,31 @@ test('快速通道（AI）一律不收的清單，蓋住機器表 B1 那一列�
   assert.deepEqual(missed, [], `這幾支在機器表 B1 那一列、卻沒被 fastLane.ai.never 擋：${missed.join('、')}——改 settings.json 的清單`);
   // 案例簿只收案例檔與它產生的兩份 .md；cases/index.json 是產生器讀的設定（摘要挑哪一則），不是「不是規定的字」（#96 掃描 1-4）
   const files2 = read().fastLane.ai.files.map((p) => new RegExp(p, 'u'));
-  for (const f of ['BACKLOG.md', 'cases/README.md', 'cases/DIGEST.md', 'cases/fast-lane-two-lanes.md']) assert.ok(files2.some((re) => re.test(f)), `${f} 應該收`);
-  for (const f of ['cases/index.json', 'cases/x.js', 'README.md', 'rules.json']) assert.ok(!files2.some((re) => re.test(f)), `${f} 不該整檔收`);
+  // 2026-12-17 起加收說明文字：README、機器表、用語表、說明書網頁的兩份文字（擁有者裁流程簡化②「選 a」）；規矩本文與指示檔照一般流程、說明書的產生器是程式
+  for (const f of ['BACKLOG.md', 'cases/README.md', 'cases/DIGEST.md', 'cases/fast-lane-two-lanes.md', 'README.md', 'MACHINES.md', 'GLOSSARY.md', 'manual/handbook.md', 'manual/plain.md']) assert.ok(files2.some((re) => re.test(f)), `${f} 應該收`);
+  for (const f of ['cases/index.json', 'cases/x.js', 'rules.json', 'RULES.md', 'AGENTS.md', 'manual/build.js', 'manual/build.verify.js', 'docs/README.md', 'templates/pr-body.md']) assert.ok(!files2.some((re) => re.test(f)), `${f} 不該整檔收`);
+});
+
+test('套件自己的掃描表照擁有者裁的類別判（G1；2026-12-17「用 Codex 寬版」：相依、CI、權限、隔離箱、閘、規矩與指示檔要掃；說明文字與只列不擋的工具不掃；沒列到的掃）', { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套件自己的值' }, () => {
+  const { scanTableOf, classifyScan } = require('../tools/risk-tier.js');
+  const table = scanTableOf(read());
+  assert.ok(table && !table.broken, '套件的掃描表要登記好、讀得出來');
+  const scans = (p) => classifyScan([p], table).scan;
+  // 要掃的這幾類要「明確對上要掃那一列」，不能只靠沒列到才算掃：那樣把某一類從表上拿掉，這一題也看不出來
+  const listedScan = (p) => { const h = classifyScan([p], table).hits[0]; return h.known && h.scan; };
+  for (const p of ['package.json', '.github/workflows/ci.yml', 'tools/forbidden-tools.js', 'tools/review-launch.js', 'tools/gates/check-stacked.js',
+    'tools/merge.js', 'tools/risk-tier.js', 'tools/platform.js', 'rules.json', 'RULES.md', 'AGENTS.md', 'settings.json', 'templates/review-request.md', 'templates/scan-record.md',
+    'templates/hook-claude.json', 'templates/ci-github.yml', 'tests/helpers/unfilled-settings.json', 'kit-only/settings-pin.test.js',
+    // #167 掃描第 2 條：對外連線（gh）的工具、規矩產生器與守門考題、說明書產生器都要掃
+    'tools/week-digest.js', 'tools/check-progress-summary.js', 'tests/check-progress-summary.test.js', 'tools/downstream-lag.js', 'tools/build-rules.js',
+    'tests/rules-length.test.js', 'tests/file-names.test.js', 'tests/ignore-lists.test.js', 'manual/build.js', 'manual/build.verify.js']) assert.equal(listedScan(p), true, `${p} 要明確列在要掃的那幾列`);
+  assert.equal(scans('tools/brand-new.js'), true, '沒列到的新程式檔算要掃');
+  // 說明資料夾只免掃文字檔：在那裡新增的程式檔、說明書的產生器照「沒列到的算要掃」（#167 r1 R1：原本整個資料夾不掃，連新程式也不掃）
+  for (const p of ['docs/new-check.js', 'manual/new-check.js', 'cases/x.js', 'manual/build.js', 'manual/build.verify.js', 'docs/sub/x.json']) {
+    assert.equal(scans(p), true, `${p} 是說明資料夾裡的非文字檔，要掃`);
+  }
+  assert.deepEqual(classifyScan(['tools/brand-new.js'], table).unknown, ['tools/brand-new.js']);
+  for (const p of ['README.md', 'BACKLOG.md', 'GLOSSARY.md', 'MACHINES.md', 'cases/x.md', 'docs/x.md', 'manual/plain.md', 'tools/tidy-list.js', 'tests/tidy-list.test.js', 'tools/stale-text.js', 'templates/progress-report.md']) {
+    assert.equal(scans(p), false, `${p} 不掃`);
+  }
 });
