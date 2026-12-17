@@ -4830,6 +4830,8 @@ test('Grok 座位退役（擁有者 2026-12-16；停損線配套②）：Grok �
     const ok = raw.replace(/grok-4\.7|Grok-4\.7/gu, 'claude-opus-5-5');
     assert.equal(unwrapScanOutput(ok, '複審結論'), verdictText, `${name} 對照；${hint}`);
   }
+  // 每一行本身是陣列的 NDJSON：起始事件包在內層陣列裡也要攤開來認
+  assert.throws(() => unwrapScanOutput([JSON.stringify([initGrok]), JSON.stringify([resultOf(verdictText)])].join('\n'), '複審結論'), /Grok 的原生串流：Grok 座位已退役/u, `每一行是陣列；${hint}`);
   // #162 掃描第 2 條：來源字串大小寫不同、或來源不像 Grok 但識別值是 Grok，一樣不代貼
   assert.throws(() => prepareVerdict(verdictText, { reviewer: 'Claude', source: 'grok CLI', round: 1, head, usable }), /結論的來源是「grok CLI」：Grok 座位已退役/u, hint);
   assert.throws(() => prepareVerdict(grokVerdict.replace('Grok CLI', 'xAI CLI'), { reviewer: 'Grok', source: 'xAI CLI', round: 1, head, usable }), /結論的識別值是「Grok」：Grok 座位已退役/u, hint);
