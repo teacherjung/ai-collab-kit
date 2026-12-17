@@ -721,17 +721,31 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
   const v2 = r.nextKit(() => { r.putKit('tools/a.js', '// 套件改了\n'); }, 'v2');
   assert.equal(r.doSync(v2, { apply: true }).ok, true);
   r.commit('同步 v2');
-  const go = (list, extra = {}) => lock.route(r.root, { kit: r.kit, base, files: list, ...extra });
-  const proof = `  ・機器證據：共用段 2 個路徑跟套件 acct/kit ${v2.slice(0, 7)}（在套件主幹上）逐檔相同、清單出自那一版（受審版本上重跑同步預演通過）；只往前：主幹那份清單是 ${r.v1.slice(0, 7)}`;
+  const at = r.git('rev-parse', 'HEAD').trim();
+  const go = (list, extra = {}) => lock.route(r.root, { kit: r.kit, base, head: r.git('rev-parse', 'HEAD').trim(), files: list, ...extra });
+  const proof = `  ・機器證據：受審版本 ${at} 的共用段 2 個路徑跟套件 acct/kit ${v2}（在套件主幹上）逐檔相同、清單出自那一版（受審版本上重跑同步預演通過）；只往前：主幹那份清單是 ${r.v1}`;
 
   const light = go(files('tools/a.js', 'kit-lock.json'));
   assert.equal(light.code, 0, light.lines.join('\n'));
   assert.deepEqual(light.lines, ['共用檔走法：輕量一輪——整支只有共用段：只核下面這行機器證據、自己向平台列一次改了哪些檔，與雲端全綠；共用檔不逐檔審、不突變（照樣讀得到、可以引用），掃不掃照掃描表，仍要給正式結論', proof]);
+  // 主幹在這一支切出後往前走了（專案自己的改動）：--base 是較新的主幹、不在這一支的歷史裡，照常判（#168 r1 R1-2 要的整合情境）
+  const syncHead = r.git('rev-parse', 'HEAD').trim();
+  r.git('checkout', '-q', '-b', 'main-later', base);
+  r.put('lib/later.js', '// 主幹後來加的\n');
+  r.commit('主幹往前');
+  const laterBase = r.git('rev-parse', 'HEAD').trim();
+  r.git('checkout', '-q', syncHead);
+  const later = lock.route(r.root, { kit: r.kit, base: laterBase, head: syncHead, files: files('tools/a.js', 'kit-lock.json') });
+  assert.equal(later.code, 0, later.lines.join('\n'));
+  assert.deepEqual(later.lines, light.lines, '主幹往前不影響共用段的判法');
   assert.deepEqual(go(files('tools/a.js', 'kit-lock.json', 'lib/own.js')).lines, ['共用檔走法：分段——共用段不逐檔審（掃不掃照掃描表）；專案自己的 1 個檔照一般流程審：lib/own.js', proof]);
   assert.match(go(files('tools/a.js', 'kit-lock.json', '.github/workflows/collab-fields.yml')).lines[0], /^共用檔走法：一般流程——專案自己的檔裡有雲端設定（\.github\/workflows\/collab-fields\.yml）：印這一行的雲端被這一支改過/u);
-  const guarded = go(files('tools/forbidden-tools.js', 'kit-lock.json'));
-  assert.equal(guarded.code, 0);
-  assert.match(guarded.lines[0], /^共用檔走法：一般流程——動到錢的攔截器的檔（tools\/forbidden-tools\.js）：照一般流程審、照掃描表掃$/u);
+  for (const g of ['tools/forbidden-tools.js', 'tools/settings-data.js', 'tools/package.json', 'tools/guard-copy.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json', 'templates/hook-claude.json', 'templates/hook-codex-global.json', 'Templates/Hook-New.json']) {
+    const guarded = go(files(g, 'kit-lock.json'));
+    assert.equal(guarded.code, 0, g);
+    assert.equal(guarded.lines[0], `共用檔走法：一般流程——動到錢的攔截器的檔（${g}）：照一般流程審、照掃描表掃`, `${g}：${guarded.lines.join('\n')}`);
+  }
+  assert.match(go(files('templates/hooks.md', 'kit-lock.json')).lines[0], /^共用檔走法：輕量一輪/u, '對照：名字像但不是鉤子範本的照常');
   assert.match(go([{ path: 'lib/moved.js', previous: 'tools/a.js' }]).lines[0], /^共用檔走法：分段——.*lib\/moved\.js$/u, '改名前的舊路徑在共用路徑＝也算動到共用段');
 
   // 不適用與判不出：都退 0，判不出＝一般流程
@@ -743,6 +757,9 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
     ['主幹那一版找不到', go(files('tools/a.js'), { base: 'f'.repeat(40) }), /^共用檔走法：一般流程——判不出：這棵樹裡找不到主幹那一版 fffffff/u],
     ['主幹那一版還沒有清單', go(files('tools/a.js'), { base: noLockCommit }), /^共用檔走法：一般流程——主幹那一版（[0-9a-f]{7}）還沒有 kit-lock\.json：第一次裝$/u],
     ['沒拿到套件', go(files('tools/a.js'), { kit: null }), /^共用檔走法：一般流程——判不出：沒拿到套件倉庫/u],
+    ['受審那棵樹不是平台記的版本', go(files('tools/a.js'), { head: base }), new RegExp(`^共用檔走法：一般流程——判不出：受審那棵樹是 ${at}，不是平台記的這一支版本 ${base}$`, 'u')],
+    ...['tools\\a.js', './tools/a.js', 'tools//a.js', 'tools/../lib/own.js', 'tools/a.js/', 'tools/a\tb.js', ''].map((odd) => [`檔名不能原樣比對 ${JSON.stringify(odd)}`, go([{ path: 'lib/own.js', previous: null }, { path: odd, previous: null }]), /^共用檔走法：一般流程——判不出：有檔名不能原樣比對/u]),
+    ['改名前的舊路徑不能原樣比對', go([{ path: 'lib/x.js', previous: 'tools\\a.js' }]), /^共用檔走法：一般流程——判不出：有檔名不能原樣比對/u],
   ]) {
     assert.equal(out.code, 0, what);
     assert.match(out.lines[0], want, `${what}：${out.lines.join('\n')}`);
@@ -776,37 +793,66 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
   r.syncFrom(r.v1);
   r.saveLock({ repo: 'acct/kit', version: r.v1, syncedAt: '2026-09-29', entries: lsTree(r, r.v1) });
   r.commit('換回 v1');
-  const back = lock.route(r.root, { kit: r.kit, base: baseV2, files: files('tools/a.js', 'kit-lock.json') });
+  const back = lock.route(r.root, { kit: r.kit, base: baseV2, head: r.git('rev-parse', 'HEAD').trim(), files: files('tools/a.js', 'kit-lock.json') });
   assert.equal(back.code, 1, back.lines.join('\n'));
   assert.match(back.lines[0], new RegExp(`^共用檔走法：證明不了——往回同步：主幹那份清單記的是套件 ${v2.slice(0, 7)}，這一支記的 ${r.v1.slice(0, 7)} 不在它之後`, 'u'));
 });
 
-test('--route 的指令入口：--files 一行一個（改名寫「新<Tab>舊」、- 讀標準輸入）、要給 --files、--expect 要是檔數；走法退 0、證明不了退 1、參數錯退 2', (t) => {
+test('--route 的指令入口：--files 是平台給的原始檔名 JSON（照原樣收、- 讀標準輸入）、要給 --files、--expect 要是檔數、--head 要是 40 碼；走法退 0、證明不了退 1、參數錯退 2', (t) => {
   const r = makeRepos(t);
   r.write();
   r.commit('清單');
   const base = r.git('rev-parse', 'HEAD').trim();
-  assert.deepEqual(lock.parseRouteFiles('tools/a.js\n\nlib/new.js\ttools/old.js\n./docs\\x.md\n'), [
-    { path: 'tools/a.js', previous: null }, { path: 'lib/new.js', previous: 'tools/old.js' }, { path: 'docs/x.md', previous: null },
-  ]);
-  assert.throws(() => lock.parseRouteFiles('a\tb\tc\n'), /多了 Tab/u);
-  assert.throws(() => lock.parseRouteFiles('../x\n'), /要落在專案裡/u);
-  const list = path.join(r.scratch, 'files.txt');
-  fs.writeFileSync(list, 'lib/own.js\n');
-  const ok = r.cli('--route', '--kit', r.kit, '--base', base, '--files', list, '--expect', '1');
+  const raw = [{ path: 'tools/a.js', previous: null }, { path: 'lib/new.js', previous: 'tools/old.js' }, { path: './docs\\x.md' }];
+  assert.deepEqual(lock.parseRouteFiles(JSON.stringify(raw)), [
+    { path: 'tools/a.js', previous: null }, { path: 'lib/new.js', previous: 'tools/old.js' }, { path: './docs\\x.md', previous: null },
+  ], '平台的檔名照原樣收（不整理）');
+  for (const bad of ['tools/a.js\n', '{}', '[1]', '[{"path":1}]', '[{"path":"a","previous":2}]']) assert.throws(() => lock.parseRouteFiles(bad), /--files/u, bad);
+  const json = (...ps) => JSON.stringify(ps.map((p) => ({ path: p, previous: null })));
+  const list = path.join(r.scratch, 'files.json');
+  fs.writeFileSync(list, json('lib/own.js'));
+  const ok = r.cli('--route', '--kit', r.kit, '--base', base, '--head', r.git('rev-parse', 'HEAD').trim(), '--files', list, '--expect', '1');
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /^共用檔走法：不適用——這一支沒動到共用檔與清單/u);
-  const stdin = spawnSync(process.execPath, [TOOL, '--root', r.root, '--route', '--kit', r.kit, '--base', base, '--files', '-'], { cwd: os.tmpdir(), env: r.env, input: 'tools/a.js\n', encoding: 'utf8' });
+  const stdin = spawnSync(process.execPath, [TOOL, '--root', r.root, '--route', '--kit', r.kit, '--base', base, '--files', '-'], { cwd: os.tmpdir(), env: r.env, input: json('tools/a.js'), encoding: 'utf8' });
   assert.equal(stdin.status, 0, stdin.stdout + stdin.stderr);
   assert.match(stdin.stdout, /^共用檔走法：輕量一輪/u, '從標準輸入讀');
   r.put('tools/a.js', '// 就地改\n');
-  assert.equal(r.cli('--route', '--kit', r.kit, '--base', base, '--files', list.replace('files.txt', 'none.txt')).status, 2, '--files 讀不到＝退 2');
-  fs.writeFileSync(list, 'tools/a.js\n');
+  assert.equal(r.cli('--route', '--kit', r.kit, '--base', base, '--files', list.replace('files.json', 'none.json')).status, 2, '--files 讀不到＝退 2');
+  fs.writeFileSync(list, json('tools/a.js'));
   assert.equal(r.cli('--route', '--kit', r.kit, '--base', base, '--files', list).status, 1, '證明不了＝退 1');
-  for (const argv of [['--route'], ['--route', '--files', list, '--expect', '-1'], ['--route', '--files', list, '--version', 'abc'], ['--check', '--base', base]]) {
+  for (const argv of [['--route'], ['--route', '--files', list, '--expect', '-1'], ['--route', '--files', list, '--head', 'abc'], ['--route', '--files', list, '--version', 'abc'], ['--check', '--base', base], ['--check', '--head', base]]) {
     const bad = r.cli(...argv);
     assert.equal(bad.status, 2, `${argv.join(' ')}：${bad.stdout}`);
   }
+});
+
+test('--route 的一般流程名單：這棵樹的設定 A5 那一列「改到禁區清單」點名的共用檔都在名單上（Fable 裁示：固定提醒的 5 樣加 A5 那一列列的檔；套件與使用專案各跑一次）', () => {
+  const where = (readSettings().locations || []).filter((row) => /\bA5\b/u.test(String(row.rules))).map((row) => String(row.where)).join('\n');
+  const from = where.indexOf('改到禁區清單');
+  assert.ok(from >= 0, 'A5 那一列要寫「改到禁區清單」算哪些檔');
+  const named = [...where.slice(from).matchAll(/(?:[A-Za-z0-9_.*-]+\/)+[A-Za-z0-9_.*-]+/gu)].map((m) => m[0].replace(/\*/gu, 'x')).filter((p) => lock.underSharedFolded(p));
+  assert.ok(named.includes('tools/forbidden-tools.js') && named.includes('tests/helpers/unfilled-settings.json'), `讀得到點名的檔：${named.join('、')}`);
+  for (const p of named) assert.ok(lock.guarded(p), `${p}：A5 那一列點名了，動到要照一般流程`);
+  for (const p of [...lock.FINGERPRINT_SHARED, lock.CODEX_TEMPLATE]) assert.ok(lock.guarded(p), `${p}：同步那一行固定提醒點名的`);
+});
+
+test('--route 的雲端那一步：排在跑這支PR自己程式的步驟前面、受審的是事件記的 PR head、改了哪些檔向平台問同一對 base／head、用套件那一版的工具；兩份逐字相同', () => {
+  const template = fs.readFileSync(path.join(ROOT, 'templates', 'collab-fields-github.yml'), 'utf8');
+  const own = path.join(ROOT, '.github', 'workflows', 'collab-fields.yml');
+  if (fs.existsSync(path.join(ROOT, 'kit-only')) && fs.existsSync(own)) assert.equal(fs.readFileSync(own, 'utf8'), template, '套件自己那一份＝範本');
+  const steps = template.split(/\n(?= {6}- )/u);
+  const at = steps.findIndex((st) => /name: 共用檔走法/u.test(st));
+  assert.ok(at > 0, '有「共用檔走法」那一步');
+  assert.match(steps[0], /\n {4}steps:$/u, '第一段是步驟之前的設定');
+  steps.slice(1, at).forEach((st) => assert.match(st, /^ {6}- uses: actions\/(checkout|setup-node)@/u, `它前面只有平台的取碼與裝 node：${st.slice(0, 80)}`));
+  assert.ok(steps.slice(at + 1).some((st) => /node tools\/gates\/check-collab-fields\.js/u.test(st)), '協作欄位閘在它後面');
+  const body = steps[at];
+  assert.doesNotMatch(body.replace(/"\$tool\/tools\/kit-lock\.js"/u, ''), /tools\//u, '不跑受審那一支自己的 tools/');
+  for (const want of [/HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/u, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/u,
+    /compare\/\$BASE_SHA\.\.\.\$HEAD_SHA/u, /git worktree add --quiet --detach "\$head" "\$HEAD_SHA"/u,
+    /--route --root "\$head" --kit "\$kit" --base "\$BASE_SHA" --head "\$HEAD_SHA" --files "\$files" --expect "\$FILE_COUNT"/u,
+    /merge-base --is-ancestor "\$version" refs\/remotes\/origin\/HEAD/u]) assert.match(body, want);
 });
 
 test('名單對得上：指紋清單、Codex 接線範本、工具自己的路徑；SHARED_PATHS 那一行的寫法讀得回來（--sync 從套件舊版讀它）', () => {

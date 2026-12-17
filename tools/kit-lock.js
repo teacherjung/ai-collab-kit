@@ -21,9 +21,10 @@
 //   對不上、刪檔解包失敗、或換完寫清單失敗＝退 2 並印照貼就能跑的還原指令（路徑有空白、$、單引號也照字面）。
 //   --write：只用在第一次裝（工作樹上、或這棵樹的歷史裡出現過清單＝拒寫），工作樹要剛好等於套件那一版。
 //   --touch：列出給的路徑裡哪些落在共用路徑（大小寫不分、../ 與 ./ 先整理），命中退 1；只列，沒接進任何閘。
-//   --route（同步那一支怎麼分段審；流程簡化④，試行到 2027-02-11）：用套件主幹上清單記的那一版的工具，在受審版本上重跑同步預演、
-//   核主幹那份清單記的版本在受審這份之前（只往前），照平台給的改檔清單印一行走法：輕量一輪／分段／一般流程／不適用；證明不了退 1。
-//   雲端那一步在 templates/collab-fields-github.yml（不跑受審那一支自己的 tools/，改檔清單向平台問、套件從哪取照主幹那份清單）。
+//   --route（同步那一支怎麼分段審；流程簡化④，試行到 2027-02-11）：用套件主幹上清單記的那一版的工具，在受審版本（PR head，要等於 --head）上
+//   重跑同步預演、核主幹那份清單記的版本在受審這份之前（只往前），照平台給的原始檔名印一行走法：輕量一輪／分段／一般流程／不適用；證明不了退 1。
+//   雲端那一步在 templates/collab-fields-github.yml：排在跑這支PR自己程式的步驟前面、不跑受審那一支自己的 tools/，
+//   改檔清單向平台問同一對 base／head、套件從哪取照主幹那份清單（#168 r1 R1-1、R1-2）。
 //   --sync、--write 每次都印一行固定提醒：攔截器相關的 5 樣，動到任一樣合併後要換複本、重按信任；
 //   --sync 另在有命中時印三種非阻擋預檢提醒（只提醒不擋）：①同一倉庫其他工作樹有未提交改動或尚未併入目前 HEAD 的提交、
 //   ②套件這一版刪掉的共用檔仍被專案自己的追蹤檔引用、③套件這一版改動的範本在專案裡有對應抄出去的檔案（COPIED_TEMPLATES）。
@@ -32,7 +33,7 @@
 // ⚠️ 擋不住的：同一支 PR 連清單、這支工具或考題一起改（絆線不是鎖；改動留在 diff 裡給複審者看）；
 //   --check 不驗清單裡的版本碼與 blob 真的出自套件（它不讀套件；--sync、--write 那一刻有驗，同步那一支另有 --route 在雲端重驗，
 //   其餘手改清單就只剩複審）；--route 守不到：改了雲端設定（.github/）的那一支印的那一行（判成一般流程，複審者另向平台列檔核）、
-//   套件取不到（改回私有、網路）只能判不出、套件那一版若沒掃成就合併，同步過來不會補掃；
+//   套件取不到（改回私有、網路）只能判不出、套件那一版若沒掃成就合併，--route 自己不補掃（掃不掃照專案的掃描表）；
 //   不走 --sync、自己動手刪檔解包（有寫入權限就做得到，這不是作業系統的防寫）；--sync 檢查之後、換檔之前另一個行程改了共用路徑
 //   （檢查與換檔之間只隔套件的打包）；別台電腦上還沒推的改動（本機同一倉庫其他工作樹只印提醒不擋）；套件那邊有沒有新的（要讀得到套件）；
 //   套件主幹只認本機套件倉庫的 origin 遠端與那一版設定裡的主幹名（存心造一條假遠端分支擋不住）；
@@ -74,7 +75,7 @@ const USAGE = `用法：node tools/kit-lock.js --check
       node tools/kit-lock.js --touch [<要改的路徑>…]
       node <套件>/tools/kit-lock.js --sync --root <使用專案的根目錄> --kit <套件> --version <套件版本碼> [--apply] [--repo <帳號/倉庫名>] [--date YYYY-MM-DD]
       node tools/kit-lock.js --write --kit <本機套件倉庫的路徑> --version <套件版本碼> --repo <帳號/倉庫名> [--date YYYY-MM-DD]（只用在第一次裝）
-      node <套件那一版>/tools/kit-lock.js --route --root <受審的樹> --files <改了哪些檔> [--kit <套件>] [--base <主幹版本碼>] [--expect <檔數>]（同步那一支怎麼分段審；複審必驗清單第 19 項）
+      node <套件那一版>/tools/kit-lock.js --route --root <受審的樹> --files <平台給的檔名 JSON> [--kit <套件>] [--base <主幹版本碼>] [--head <受審版本碼>] [--expect <檔數>]（同步那一支怎麼分段審；複審必驗清單第 19 項）
 （--root <目錄>：指定哪一棵樹；預設是這支工具所在的那棵樹）`;
 
 /** 清單或環境的問題（不在、壞掉、形狀不對、git 起不來、版本找不到或不在主幹上、工作樹跟套件對不上）：一律不猜、退 2。 */
@@ -664,38 +665,54 @@ function sync(root = ROOT, { kit, version, date, repo, apply = false } = {}) {
 }
 
 /**
- * --files 的內容：一行一個路徑，改名的寫「新路徑<Tab>舊路徑」（平台的 previous_filename）；空行略過。路徑照 --touch 整理（normalizeTouch）。
+ * --files 的內容：平台給的原始檔名，JSON 陣列、每筆 { path, previous }（previous＝改名前的路徑，沒有寫 null）。
+ * 不套 --touch 的整理（那是給人打的路徑用的；#168 r1 R1-4）：平台的檔名照原樣比，整理過才相同的（反斜線、./、..、
+ * 空的一段、結尾斜線、控制字元）一律記成「不能原樣比對」，route 判不出、照一般流程。
  */
 function parseRouteFiles(text) {
-  const out = [];
-  for (const line of String(text).split('\n')) {
-    if (line === '') continue;
-    const [cur, prev, ...rest] = line.split('\t');
-    if (rest.length) throw new LockError(`--files 有一行多了 Tab：${JSON.stringify(line)}`);
-    out.push({ path: normalizeTouch(cur), previous: prev ? normalizeTouch(prev) : null });
-  }
-  return out;
+  let list;
+  try { list = JSON.parse(String(text)); } catch (e) { throw new LockError(`--files 要是 JSON 陣列（${e.message}）`); }
+  if (!Array.isArray(list)) throw new LockError('--files 要是 JSON 陣列，每筆 { path, previous }');
+  return list.map((f, i) => {
+    if (!f || typeof f !== 'object' || typeof f.path !== 'string' || !(f.previous === null || f.previous === undefined || typeof f.previous === 'string')) {
+      throw new LockError(`--files 第 ${i + 1} 筆形狀不對：要是 { path: 字串, previous: 字串或 null }`);
+    }
+    return { path: f.path, previous: f.previous || null };
+  });
 }
 
-/** 動到就照一般流程的共用檔：進錢的攔截器指紋的那幾個，與 Codex 全域層的接線範本（同步那一行固定提醒點名的，扣掉 settings.json）。 */
-const GUARD_SHARED = [...FINGERPRINT_SHARED, CODEX_TEMPLATE];
+/** 平台的檔名能不能原樣拿來分類：相對路徑、用 / 分段、每一段非空且不是 . 或 ..、沒有反斜線與控制字元。 */
+const rawPathOk = (p) => typeof p === 'string' && p !== '' && !/[\\\u0000-\u001f\u007f]/u.test(p) && p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+
+/**
+ * 動到就照一般流程的共用檔（Fable 裁示：「同步指令固定提醒的那 5 樣，加上專案設定 A5 那一列列的檔」；#168 r1 R1-3）：
+ * 進錢的攔截器指紋的那幾個、Codex 全域層的接線範本、抽複本的 guard-copy.js、四份鉤子範本、測試鈕、空白範本（禁區清單的地板）。
+ * 專案設定 A5 那一列點名的共用檔要都在這裡：考題拿這棵樹的設定核（套件與使用專案各跑一次）。
+ */
+const GUARD_SHARED = [...new Set([...FINGERPRINT_SHARED, CODEX_TEMPLATE, 'tools/guard-copy.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json'])];
+const GUARD_PATTERN = /^templates\/hook-[^/]*\.json$/iu;
+const guarded = (p) => GUARD_PATTERN.test(p) || GUARD_SHARED.some((g) => g.toLowerCase() === p.toLowerCase());
 
 /**
  * --route：同步那一支怎麼分段審（流程簡化④；擁有者 2026-12-17「Fable 分段做法」，試行到 2027-02-11；細節照 Fable 兩則裁示，複審必驗清單第 19 項）。
- * 機器判法：①受審版本上重跑同步預演、目標＝清單自己記的那一版（＝證明共用段跟套件主幹那一版逐檔相同、清單出自套件）要過；
- *   ②只往前：主幹那份清單（--base 那一版的 kit-lock.json）記的版本在受審這份之前；③改了哪些檔由呼叫的那一邊向平台問來（--files，不看 PR 說明）。
+ * 機器判法：①受審版本（--root 那棵樹的 HEAD，要等於 --head）上重跑同步預演、目標＝清單自己記的那一版（＝證明共用段跟套件主幹那一版逐檔相同、清單出自套件）要過；
+ *   ②只往前：主幹那份清單（--base 那一版的 kit-lock.json）記的版本在受審這份之前；③改了哪些檔由呼叫的那一邊向平台問同一對 base／head 來（--files，不看 PR 說明）。
  * 走法：整支只有共用段＝輕量一輪；另有專案自己的檔＝分段（只審那些）；動到錢的攔截器的檔、專案自己的檔裡有 .github/（印這一行的雲端被這支改過）＝一般流程。
  * 退出碼：0＝印出走法（含不適用、判不出＝一般流程）；1＝證明不了（預演查到不一樣、往回同步、清單或環境對不上）——雲端那一步紅；參數錯＝2。
  * ⚠️ 守不到：這一行是雲端那一步印的，雲端設定在專案自己的 .github/，改了它的那一支印的不算（上面判一般流程，複審者另向平台列檔核）；
- *   套件取不到（改回私有、網路）只能判不出；套件那一版若沒掃成就合併，同步過來不會補掃。
+ *   套件取不到（改回私有、網路）只能判不出；套件那一版若沒掃成就合併，--route 自己不補掃（掃不掃照專案的掃描表）。
  */
-function route(root = ROOT, { kit, base, files, expect = null } = {}) {
+function route(root = ROOT, { kit, base, head: headSha = null, files, expect = null } = {}) {
   const say = (verdict, why, extra = []) => ({ code: 0, lines: [`共用檔走法：${verdict}——${why}`, ...extra] });
   const cannot = (why, extra = []) => ({ code: 1, lines: [`共用檔走法：證明不了——${why}；照一般流程審，並先把它弄好（規矩 D5）`, ...extra] });
   if (!fs.existsSync(path.join(root, LOCK_FILE))) return say('不適用', `這棵樹沒有 ${LOCK_FILE}（套件倉庫自己，或還沒裝）`);
   if (expect !== null && files.length !== expect) return say('一般流程', `判不出：拿到的檔案清單 ${files.length} 筆，平台自報 ${expect} 筆，對不上`);
   if (!files.length) return say('一般流程', '判不出：沒拿到這一支改了哪些檔');
-  const t = touch([...new Set(files.flatMap((f) => [f.path, f.previous].filter(Boolean)))]);
+  const all = [...new Set(files.flatMap((f) => (f.previous === null ? [f.path] : [f.path, f.previous])))];
+  const odd = all.filter((p) => !rawPathOk(p));
+  if (odd.length) return say('一般流程', `判不出：有檔名不能原樣比對（${odd.map((p) => JSON.stringify(p)).join('、')}）`);
+  const isLock = (p) => p.toLowerCase() === LOCK_FILE;
+  const t = { shared: all.filter((p) => touchesShared(p)), lock: all.filter(isLock), own: all.filter((p) => !touchesShared(p) && !isLock(p)) };
   const sharedSide = [...t.shared, ...t.lock];
   if (!sharedSide.length) return say('不適用', '這一支沒動到共用檔與清單：照一般流程');
   if (typeof base !== 'string' || !/^[0-9a-f]{7,40}$/u.test(base)) return say('一般流程', '判不出：沒給主幹那一版（--base）');
@@ -705,6 +722,9 @@ function route(root = ROOT, { kit, base, files, expect = null } = {}) {
     return !known.error && known.status === 0 ? say('一般流程', `主幹那一版（${base.slice(0, 7)}）還沒有 ${LOCK_FILE}：第一次裝`)
       : say('一般流程', `判不出：這棵樹裡找不到主幹那一版 ${base.slice(0, 7)}（雲端要先 fetch 它）`);
   }
+  let at;
+  try { at = git(root, ['rev-parse', '--verify', 'HEAD^{commit}']).trim(); } catch (e) { if (e instanceof LockError) return say('一般流程', `判不出：讀不到受審那棵樹的版本（${e.message}）`); throw e; }
+  if (headSha !== null && at !== headSha) return say('一般流程', `判不出：受審那棵樹是 ${at}，不是平台記的這一支版本 ${headSha}`);
   let baseLock;
   try { baseLock = validateLock(JSON.parse(shown.stdout)); } catch (e) { return say('一般流程', `判不出：主幹那一份 ${LOCK_FILE} 讀不懂（${e.message}）`); }
   let head;
@@ -723,8 +743,8 @@ function route(root = ROOT, { kit, base, files, expect = null } = {}) {
   let rehearsal;
   try { rehearsal = sync(root, { kit, version: head.version }); } catch (e) { if (e instanceof LockError) return cannot(`受審版本上重跑同步預演沒過：${e.message}`); throw e; }
   if (!rehearsal.ok) return cannot('受審版本上重跑同步預演沒過', rehearsal.lines);
-  const proof = `  ・機器證據：共用段 ${sharedSide.length} 個路徑跟套件 ${head.repo} ${to.slice(0, 7)}（在套件主幹上）逐檔相同、清單出自那一版（受審版本上重跑同步預演通過）；只往前：主幹那份清單是 ${from.slice(0, 7)}`;
-  const guard = sharedSide.filter((p) => GUARD_SHARED.some((g) => g.toLowerCase() === p.toLowerCase()));
+  const proof = `  ・機器證據：受審版本 ${at} 的共用段 ${sharedSide.length} 個路徑跟套件 ${head.repo} ${to}（在套件主幹上）逐檔相同、清單出自那一版（受審版本上重跑同步預演通過）；只往前：主幹那份清單是 ${from}`;
+  const guard = sharedSide.filter(guarded);
   if (guard.length) return say('一般流程', `動到錢的攔截器的檔（${guard.join('、')}）：照一般流程審、照掃描表掃`, [proof]);
   const cloud = t.own.filter((p) => p.toLowerCase().startsWith('.github/'));
   if (cloud.length) return say('一般流程', `專案自己的檔裡有雲端設定（${cloud.join('、')}）：印這一行的雲端被這一支改過，這一行不能當證據`, [proof]);
@@ -781,10 +801,10 @@ function declaration(machines, lockPresent) {
 }
 
 const MODE_FLAGS = ['--check', '--write', '--sync', '--touch', '--route'];
-const TAKES = { check: [], touch: [], write: ['version', 'repo', 'date', 'kit'], sync: ['version', 'repo', 'date', 'kit', 'apply'], route: ['kit', 'base', 'files', 'expect'] };
+const TAKES = { check: [], touch: [], write: ['version', 'repo', 'date', 'kit'], sync: ['version', 'repo', 'date', 'kit', 'apply'], route: ['kit', 'base', 'head', 'files', 'expect'] };
 
 function parseArgs(argv) {
-  const out = { mode: null, version: null, repo: null, date: null, kit: null, root: null, apply: null, base: null, files: null, expect: null, paths: [] };
+  const out = { mode: null, version: null, repo: null, date: null, kit: null, root: null, apply: null, base: null, head: null, files: null, expect: null, paths: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const next = () => { i += 1; if (i >= argv.length) throw new LockError(`${a} 後面要接值`); return argv[i]; };
@@ -797,16 +817,18 @@ function parseArgs(argv) {
     else if (a === '--apply') out.apply = true;
     else if (a === '--base') out.base = next();
     else if (a === '--files') out.files = next();
+    else if (a === '--head') out.head = next();
     else if (a === '--expect') out.expect = next();
     else if (a.startsWith('-')) throw new LockError(`看不懂的參數：${a}`);
     else out.paths.push(a);
   }
   if (!out.mode) throw new LockError(`要給 ${MODE_FLAGS.join('、')} 其中一個`);
-  const extra = ['version', 'repo', 'date', 'kit', 'apply', 'base', 'files', 'expect'].filter((k) => out[k] !== null && !TAKES[out.mode].includes(k));
+  const extra = ['version', 'repo', 'date', 'kit', 'apply', 'base', 'head', 'files', 'expect'].filter((k) => out[k] !== null && !TAKES[out.mode].includes(k));
   if (extra.length) throw new LockError(`--${out.mode} 不收 ${extra.map((k) => `--${k}`).join('、')}`);
   if (out.paths.length && out.mode !== 'touch') throw new LockError(`只有 --touch 收路徑（多了：${out.paths.join(' ')}）`);
   if (out.mode === 'route' && out.files === null) throw new LockError('--route 要給 --files <檔>：這一支改了哪些檔（向平台問來的，一行一個；- ＝從標準輸入讀）');
   if (out.expect !== null && !/^(0|[1-9][0-9]{0,6})$/u.test(out.expect)) throw new LockError(`--expect 要是檔數（非負整數）：${out.expect}`);
+  if (out.head !== null && !HEX40.test(out.head)) throw new LockError(`--head 要是完整的 40 碼版本碼：${out.head}`);
   return out;
 }
 
@@ -834,7 +856,7 @@ function main(argv = process.argv.slice(2)) {
     if (a.mode === 'route') {
       let text;
       try { text = a.files === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(a.files), 'utf8'); } catch (e) { throw new LockError(`--files 讀不到（${(e && e.code) || '不明'}）：${a.files}`); }
-      return route(root, { kit, base: a.base, files: parseRouteFiles(text), expect: a.expect === null ? null : Number(a.expect) });
+      return route(root, { kit, base: a.base, head: a.head, files: parseRouteFiles(text), expect: a.expect === null ? null : Number(a.expect) });
     }
     const r = check(root);
     const lines = [`共用檔清單｜套件 ${r.repo} ${r.version.slice(0, 7)}（${r.syncedAt}）：${r.count} 筆；工作樹跟清單不一樣的 ${r.diffs.length} 個`];
@@ -855,4 +877,4 @@ if (require.main === module) {
   process.exit(r.code);
 }
 
-module.exports = { LOCK_FILE, route, parseRouteFiles, GUARD_SHARED, MACHINE, SHARED_PATHS, SELF_REL, COPIED_TEMPLATES, underShared, underSharedFolded, touchesShared, normalizeTouch, touch, sharedPathsIn, FINGERPRINT_SHARED, CODEX_TEMPLATE, FIXED, LockError, entries, headEntries, uncommitted, parentHazards, caseTwins, hiddenFlags, kitEntries, kitVersion, readLock, validateLock, compare, check, precheck, worktreeWarnings, retiredRefWarnings, copiedTemplateWarnings, syncWarnings, restoreCommands, restoreLines, nestedGit, gitLikeName, sync, write, declaration, parseArgs, main };
+module.exports = { LOCK_FILE, route, parseRouteFiles, GUARD_SHARED, GUARD_PATTERN, guarded, rawPathOk, MACHINE, SHARED_PATHS, SELF_REL, COPIED_TEMPLATES, underShared, underSharedFolded, touchesShared, normalizeTouch, touch, sharedPathsIn, FINGERPRINT_SHARED, CODEX_TEMPLATE, FIXED, LockError, entries, headEntries, uncommitted, parentHazards, caseTwins, hiddenFlags, kitEntries, kitVersion, readLock, validateLock, compare, check, precheck, worktreeWarnings, retiredRefWarnings, copiedTemplateWarnings, syncWarnings, restoreCommands, restoreLines, nestedGit, gitLikeName, sync, write, declaration, parseArgs, main };
