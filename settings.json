@@ -456,9 +456,9 @@
     "why": "說明文字"
    },
    {
-    "pattern": "^(cases|docs|manual)/",
+    "pattern": "^((cases|docs)/.+\\.md|cases/index\\.json|manual/(handbook|plain)\\.md)$",
     "scan": "不掃",
-    "why": "案例、說明、說明書網頁（只在擁有者要求時更新）"
+    "why": "案例、說明與說明書網頁的文字（只列文字檔：這幾個資料夾裡新增或改到的程式檔，包括說明書的產生器，照「沒列到的算要掃」）"
    },
    {
     "pattern": "^templates/(code-pitfalls|progress-report|publish-checklist)\\.md$",

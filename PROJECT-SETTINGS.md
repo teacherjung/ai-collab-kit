@@ -186,7 +186,7 @@ default 是全專案預設路由；其餘識別值只供明列範圍。依裁示
 | \^\(rules\\\.json\|RULES\\\.md\|AGENTS\\\.md\|settings\\\.json\|PROJECT\-SETTINGS\\\.md\)\$ | 掃 | G1〜G3 在規矩本文、AI 指示檔、閘與掃描者的登記 |
 | \^templates\/\(review\-request\|review\-fixed\-dimensions\|scan\-record\|verdict\-header\|self\-review\|third\-round\-self\-check\|ruling\-record\|pr\-body\)\\\.md\$ | 掃 | 送審與掃描提示、結論與裁示的形狀、協作欄位（AI 照著做、閘照著讀） |
 | \^\(README\|BACKLOG\|GLOSSARY\|MACHINES\)\\\.md\$ | 不掃 | 說明文字 |
-| \^\(cases\|docs\|manual\)\/ | 不掃 | 案例、說明、說明書網頁（只在擁有者要求時更新） |
+| \^\(\(cases\|docs\)\/\.\+\\\.md\|cases\/index\\\.json\|manual\/\(handbook\|plain\)\\\.md\)\$ | 不掃 | 案例、說明與說明書網頁的文字（只列文字檔：這幾個資料夾裡新增或改到的程式檔，包括說明書的產生器，照「沒列到的算要掃」） |
 | \^templates\/\(code\-pitfalls\|progress\-report\|publish\-checklist\)\\\.md\$ | 不掃 | 說明文字的範本 |
 | \^\(tools\|tests\)\/\(build\-rules\|build\-casebook\-index\|backlog\-touch\|check\-progress\-summary\|downstream\-lag\|stale\-text\|tidy\-list\|week\-digest\|casebook\|rules\-length\|signposts\|file\-names\)\(\\\.test\)\?\\\.js\$ | 不掃 | 產生器與只列不擋的工具，不碰權限、資料、閘 |
 
