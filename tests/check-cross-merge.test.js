@@ -3,15 +3,16 @@
 // 守得到的：
 //   ①分類只看死法：文字衝突＝1、三關紅＝1、執行不起來（起不來、被殺、126／127、試合併失敗卻沒有未合併檔案）＝2；
 //   ②有一筆執行不起來就整輪退 2，但已確定的阻擋要照樣點名；結果形狀不對＝2；
-//   ③沒有其他以主幹為底的開著的PR＝0；只算以設定裡主幹為底的、排除自己；
+//   ③主幹從這支接上之後沒再前進＝0、不建臨時樹；別支開著的PR不問也不試（規矩 H4）；
 //   ④三關指令沒登記、主幹名沒填、不在版本控制樹裡、本機沒有那些版本、平台問不到＝2；
 //   ⑤準備指令有登記就先跑，失敗＝執行不起來；三關逐條跑、第一條紅就停；
 //   ⑥所有外部指令的環境都清掉 GIT_ 那一族（規矩 E4）；臨時樹不管哪條路出去都清掉；
-//   ⑦真的用一個臨時倉庫跑一遍：相容的支＝綠、衝突的支＝1、一支的檢查擋掉另一支的內容＝1。
+//   ⑦真的用一個臨時倉庫跑一遍：主幹前進到相容＝綠、衝突＝1、主幹的檢查擋掉這支的內容＝1；
+//   ⑧試完再問一次主幹：途中又前進、或再問時問不到＝2（合起來會壞的照樣回 1）。
 //
-// ⚠️ 守不到的：兩支合起來語意矛盾但三關沒覆蓋到的地方；主幹在試合併之後又前進；
+// ⚠️ 守不到的：兩支合起來語意矛盾但三關沒覆蓋到的地方；這道閘放行之後、按下合併鍵之前主幹又前進；
 //    臨時樹的執行環境跟合併後的相依清單一不一致——那是準備指令與三關指令自己的責任
-//    （原專案為此寫了二百五十行套件管理器專用的核對，沒搬）；開著的PR清單有沒有少給。
+//    （原專案為此寫了二百五十行套件管理器專用的核對，沒搬）。
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -41,23 +42,44 @@ test('①②分類只看死法；執行不起來整輪退 2 但已確定的阻�
   assert.equal(evaluate([{ id: '8', ok: false, kind: 'red', why: '文字衝突 這幾個字剛好在測試輸出裡' }]).code, 1);
 });
 
-test('③沒有其他開著的PR＝0；只算以設定裡主幹為底的、排除自己', () => {
+/** 假平台：只准問這一支與主幹；問開著的PR清單就炸（規矩 H4：不跟別支試）。主幹版本照給的順序回，最後一個重複用。 */
+function fakePlatform(headSha, mainShas = []) {
+  let n = 0;
+  return {
+    ask: (op) => {
+      if (op === 'change') return { id: 'self', headSha, baseBranch: 'main' };
+      if (op === 'branchSha') {
+        const sha = mainShas[Math.min(n, mainShas.length - 1)];
+        n += 1;
+        if (sha === null) throw new PlatformError('問不到');
+        return sha === undefined ? {} : { sha };
+      }
+      throw new Error(`不該問 ${op}`);
+    },
+  };
+}
+
+test('③主幹從這支接上之後沒再前進＝0，不建臨時樹；不問別支開著的PR', () => {
   assert.equal(evaluate([]).code, 0);
-  const platform = { ask: (op) => (op === 'change' ? { id: '7', headSha: 'a', baseBranch: '主線' } : [{ id: '7', headSha: 'a', baseBranch: '主線' }, { id: '8', headSha: 'b', baseBranch: 'topic' }]) };
-  const r = gateRun('7', { settings: { mainBranch: '主線', checks: { commands: [['true']] } }, platform, repo: { root: () => { throw new Error('不該走到這裡'); } } });
-  assert.equal(r.code, 0, '自己與非主幹底的都不算＝沒有其他PR');
+  const repo = { root: () => '/r', has: () => true, branchSha: () => 'm', isAncestor: () => true, worktreeAdd: () => { throw new Error('不該建臨時樹'); } };
+  const r = gateRun('7', { settings: { mainBranch: 'main', checks: { commands: [['true']] } }, platform: fakePlatform('a'), repo });
+  assert.equal(r.code, 0);
+  assert.match(r.lines.join('\n'), /不需要試/u);
 });
 
 test('④設定沒填、不在樹裡、本機沒有版本、平台問不到＝2；不是平台的錯就炸出去', () => {
-  const platform = { ask: (op) => (op === 'change' ? { id: '7', headSha: 'aaa', baseBranch: 'main' } : [{ id: '8', headSha: 'bbb', baseBranch: 'main' }]) };
+  const platform = fakePlatform('aaa');
   const base = { mainBranch: 'main', checks: { commands: [['true']] } };
   assert.equal(gateRun('7', { settings: { ...base, mainBranch: '未設定' }, platform }).code, 2);
   assert.equal(gateRun('7', { settings: { ...base, checks: { commands: [['未設定']] } }, platform }).code, 2, '沒登記三關＝不放行');
   assert.equal(gateRun('7', { settings: { ...base, checks: {} }, platform }).code, 2);
   assert.equal(gateRun('7', { settings: base, platform, repo: { root: () => null } }).code, 2, '不在樹裡');
-  const noSha = gateRun('7', { settings: base, platform, repo: { root: () => '/r', has: () => false } });
-  assert.equal(noSha.code, 2);
-  assert.match(noSha.lines.join('\n'), /先把它們抓下來/u);
+  const noSha = gateRun('7', { settings: base, platform, repo: { root: () => '/r', branchSha: () => 'm', has: (root, sha) => sha !== 'aaa' } });
+  assert.equal(noSha.code, 2, '本機沒有這一支的版本');
+  assert.match(noSha.lines.join('\n'), /本機沒有這一支的版本/u);
+  const noMain = gateRun('7', { settings: base, platform, repo: { root: () => '/r', branchSha: () => 'm', has: (root, sha) => sha !== 'm' } });
+  assert.equal(noMain.code, 2, '本機沒有主幹的版本');
+  assert.match(noMain.lines.join('\n'), /本機找不到主幹 main/u);
   assert.equal(gateRun('7', { settings: base, platform: { ask() { throw new PlatformError('x'); } } }).code, 2);
   assert.equal(gateRun(undefined, { settings: base, platform }).code, 2);
   assert.throws(() => gateRun('7', { settings: base, platform: { ask() { throw new TypeError('程式寫錯'); } } }), TypeError);
@@ -113,76 +135,39 @@ function tempRepo() {
   return { root, self, compatible, conflict, forbids };
 }
 
-test('⑦真的跑一遍：相容＝綠、草稿PR也試、文字衝突＝1、一支的規則擋掉另一支的內容＝1；主幹在切出後前進也一併試合併', () => {
+test('⑦⑧真的跑一遍：主幹沒前進＝不用試、前進到相容＝綠、文字衝突＝1、主幹的規則擋掉這支的內容＝1；試的途中又前進＝2', () => {
   const repo = tempRepo();
   try {
     const settings = { mainBranch: 'main', checks: { prepareWorktree: ['無'], commands: [[process.execPath, 'check.js']] } };
-    const platformFor = (others) => ({ ask: (op) => (op === 'change' ? { id: 'self', headSha: repo.self, baseBranch: 'main' } : others.map(([id, sha, isDraft = false]) => ({ id, headSha: sha, baseBranch: 'main', isDraft }))) });
-    const green = gateRun('self', { settings, platform: platformFor([['compatible', repo.compatible]]), cwd: repo.root });
-    assert.equal(green.code, 0, green.lines.join('\n'));
-    // 草稿 PR（isDraft: true）在 openChanges 裡照樣拿去試、不濾掉
-    const draftConflict = gateRun('self', { settings, platform: platformFor([['draft-pr', repo.conflict, true]]), cwd: repo.root });
-    assert.equal(draftConflict.code, 1, '草稿 PR 衝突照樣擋下');
-    assert.match(draftConflict.lines.join('\n'), /draft-pr.*文字衝突/u);
-    const c = gateRun('self', { settings, platform: platformFor([['conflict', repo.conflict]]), cwd: repo.root });
-    assert.equal(c.code, 1, c.lines.join('\n'));
-    assert.match(c.lines.join('\n'), /文字衝突/u);
-    const f = gateRun('self', { settings, platform: platformFor([['forbids', repo.forbids]]), cwd: repo.root });
-    assert.equal(f.code, 1, f.lines.join('\n'));
-    assert.match(f.lines.join('\n'), /三關指令紅了/u, '沒有檔案衝突、各自都綠，合起來才紅——這道閘存在的理由');
-    // 三支一起：兩支壞的都要點名
-    const all = gateRun('self', { settings, platform: platformFor([['compatible', repo.compatible], ['conflict', repo.conflict], ['forbids', repo.forbids]]), cwd: repo.root });
-    assert.equal(all.code, 1);
-    assert.match(all.lines.join('\n'), /conflict/u); assert.match(all.lines.join('\n'), /forbids/u);
-    // 沒有其他開著的 PR、且主幹還沒前進＝不需試（綠）
-    const noOthersUnmoved = gateRun('self', { settings, platform: platformFor([]), cwd: repo.root });
-    assert.equal(noOthersUnmoved.code, 0);
-    assert.match(noOthersUnmoved.lines.join('\n'), /不需要試/u);
-    // 主幹在 self 切出後前進（相容）＝自動與主幹-main 試合併跑三關（綠）
-    const advanceMain = (sha) => spawnSync('git', ['update-ref', 'refs/heads/main', sha], { cwd: repo.root, encoding: 'utf8', env: gitEnv() });
-    advanceMain(repo.compatible);
-    const mainCompatible = gateRun('self', { settings, platform: platformFor([]), cwd: repo.root });
-    assert.equal(mainCompatible.code, 0, mainCompatible.lines.join('\n'));
-    assert.match(mainCompatible.lines.join('\n'), /主幹-main/u);
-    // 主幹在 self 切出後前進（規則擋內容）＝即使沒有其他開著的 PR，與主幹-main 合起來三關紅也擋下（退出碼 1）
-    advanceMain(repo.forbids);
-    const mainForbids = gateRun('self', { settings, platform: platformFor([]), cwd: repo.root });
-    assert.equal(mainForbids.code, 1, mainForbids.lines.join('\n'));
-    assert.match(mainForbids.lines.join('\n'), /主幹-main.*三關指令紅了/u);
-    // 主幹在 self 切出後前進（文字衝突）＝擋下（退出碼 1）
-    advanceMain(repo.conflict);
-    const mainConflict = gateRun('self', { settings, platform: platformFor([]), cwd: repo.root });
-    assert.equal(mainConflict.code, 1, mainConflict.lines.join('\n'));
-    assert.match(mainConflict.lines.join('\n'), /主幹-main.*文字衝突/u);
-    // 平台回報的遠端主幹 SHA 本機還沒抓下來＝退 2，不拿舊的本機 main 呼攏放行
-    const platformWithRemoteMain = (remoteSha, others = []) => ({
-      ask: (op) => {
-        if (op === 'change') return { id: 'self', headSha: repo.self, baseBranch: 'main' };
-        if (op === 'branchSha') return { sha: remoteSha };
-        return others.map(([id, sha, isDraft = false]) => ({ id, headSha: sha, baseBranch: 'main', isDraft }));
-      },
-    });
-    const unfetchedMain = gateRun('self', { settings, platform: platformWithRemoteMain('deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'), cwd: repo.root });
-    assert.equal(unfetchedMain.code, 2, '遠端主幹 SHA 本機沒有時必須退 2');
-    assert.match(unfetchedMain.lines.join('\n'), /本機找不到主幹 main 的最新版本/u);
-    // 本機連 origin/main 與 main 參照都沒有時，不管有沒有其他 PR 都要退 2（不靜默回 0）
-    spawnSync('git', ['update-ref', '-d', 'refs/heads/main'], { cwd: repo.root, encoding: 'utf8', env: gitEnv() });
-    const missingMainNoOthers = gateRun('self', { settings, platform: platformFor([]), cwd: repo.root });
-    assert.equal(missingMainNoOthers.code, 2, '缺主幹參照且無其他 PR 時必須退 2');
-    assert.match(missingMainNoOthers.lines.join('\n'), /本機找不到主幹 main 的最新版本/u);
-    const missingMainWithOthers = gateRun('self', { settings, platform: platformFor([['compatible', repo.compatible]]), cwd: repo.root });
-    assert.equal(missingMainWithOthers.code, 2, '缺主幹參照且有其他 PR 時也必須退 2');
-    assert.match(missingMainWithOthers.lines.join('\n'), /本機找不到主幹 main 的最新版本/u);
-    advanceMain(repo.compatible);
+    const git = (...args) => spawnSync('git', args, { cwd: repo.root, encoding: 'utf8', env: gitEnv() });
+    const go = (mainShas, s = settings) => { const r = gateRun('self', { settings: s, platform: fakePlatform(repo.self, mainShas), cwd: repo.root }); return { code: r.code, text: r.lines.join('\n') }; };
+    const expect = (r, code, re) => { assert.equal(r.code, code, r.text); assert.match(r.text, re); };
+    expect(go([]), 0, /不需要試/u);
+    // 主幹版本由平台回報
+    expect(go([repo.compatible]), 0, /跟最新主幹合起來是綠的（主幹-main）/u);
+    expect(go([repo.conflict]), 1, /主幹-main.*文字衝突/u);
+    expect(go([repo.forbids]), 1, /主幹-main.*三關指令紅了/u); // 沒有檔案衝突、各自都綠，合起來才紅——這道閘存在的理由
+    // ⑧試完再問一次：途中又前進、或再問時問不到＝2；合起來會壞的照樣回 1、不被蓋掉
+    expect(go([repo.compatible, repo.forbids]), 2, /途中主幹 main 又前進/u);
+    expect(go([repo.compatible, null]), 2, /途中主幹 main 又前進/u);
+    expect(go([repo.conflict, repo.compatible]), 1, /文字衝突/u);
+    // 平台回報的主幹本機還沒抓下來＝2，不拿舊的本機 main 呼攏放行
+    expect(go(['deadbeefdeadbeefdeadbeefdeadbeefdeadbeef']), 2, /本機找不到主幹 main 的最新版本/u);
+    // 平台沒給主幹版本＝改看本機的主幹參照
+    git('update-ref', 'refs/heads/main', repo.forbids);
+    expect(go([]), 1, /主幹-main.*三關指令紅了/u);
+    git('update-ref', '-d', 'refs/heads/main');
+    expect(go([]), 2, /本機找不到主幹 main 的最新版本/u);
+    // 沒登記平台的主幹版本時也要再看一次：三關跑的途中本機主幹參照動了＝2
+    git('update-ref', 'refs/heads/main', repo.compatible);
+    const moving = { ...settings, checks: { commands: [['git', 'update-ref', 'refs/heads/main', repo.forbids]] } };
+    expect(go([], moving), 2, /途中主幹 main 又前進/u);
+    // 三關起不來＝2，不是 1；準備指令失敗＝2
+    expect(go([repo.compatible], { ...settings, checks: { commands: [['/no/such/check-binary']] } }), 2, /執行不起來/u);
+    expect(go([repo.compatible], { ...settings, checks: { prepareWorktree: [process.execPath, '-e', 'process.exit(3)'], commands: [['true']] } }), 2, /準備指令失敗/u);
     // 臨時樹要清掉：倉庫的 worktree 清單只剩主樹
-    const wt = spawnSync('git', ['worktree', 'list'], { cwd: repo.root, encoding: 'utf8', env: gitEnv() }).stdout.trim().split('\n');
+    const wt = git('worktree', 'list').stdout.trim().split('\n');
     assert.equal(wt.length, 1, `臨時樹沒清乾淨：\n${wt.join('\n')}`);
-    // 三關起不來＝2，不是 1
-    const cant = gateRun('self', { settings: { ...settings, checks: { commands: [['/no/such/check-binary']] } }, platform: platformFor([['compatible', repo.compatible]]), cwd: repo.root });
-    assert.equal(cant.code, 2, cant.lines.join('\n'));
-    // 準備指令失敗＝2
-    const prepFail = gateRun('self', { settings: { ...settings, checks: { prepareWorktree: [process.execPath, '-e', 'process.exit(3)'], commands: [['true']] } }, platform: platformFor([['compatible', repo.compatible]]), cwd: repo.root });
-    assert.equal(prepFail.code, 2);
   } finally { fs.rmSync(repo.root, { recursive: true, force: true }); }
 });
 
