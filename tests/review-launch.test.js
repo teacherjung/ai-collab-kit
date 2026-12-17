@@ -4858,6 +4858,46 @@ test('Grok 座位退役（擁有者 2026-12-16；停損線配套②）：Grok �
   assert.equal(res.lines[0], '不認得的參數：--grok-exec', hint);
 });
 
+test('Grok 座位退役：經實際代貼入口 --post，既有場次的複審者是 Grok、來源字串不像 Grok（設定還留著那一列）也不代貼；同一場次換回現役座位照常貼（#162 r3 R3-1）', () => {
+  const hint = '檢查 tools/review-launch.js 的 post() 呼叫 refuseRetiredSeat 時有沒有帶本輪複審者識別值，重跑 node --test tests/review-launch.test.js';
+  const r = repo();
+  const dir = tmp('review-launch-retired-post-');
+  const s = settingsFor();
+  const answers = answersFor(r);
+  const launched = launch('7', 'Beta', { settings: s, platform: fakePlatform(answers), cwd: r.dir, dir, template: TEMPLATE });
+  assert.equal(launched.code, 0, launched.lines.join('\n'));
+  const recFile = path.join(path.dirname(launched.record.tree), 'launch.json');
+  const recOrig = fs.readFileSync(recFile, 'utf8');
+  const rec = JSON.parse(recOrig);
+  const posted = [];
+  const runPost = (_cmd, args) => { posted.push(fs.readFileSync(args.at(-1), 'utf8')); return { status: 0, stdout: 'https://x.invalid/c', stderr: '' }; };
+  try {
+    // 殘留：紀錄標 Grok、設定還有一列走一般 CLI 的 Grok、來源字串是 xAI CLI——只有識別值認得出是退役座位
+    fs.writeFileSync(recFile, JSON.stringify({ ...rec, reviewer: 'Grok' }));
+    const residual = {
+      ...s,
+      participants: [...s.participants, { role: '舊座位', id: 'Grok', account: 'ai-acct' }],
+      reviewers: [...s.reviewers, { ...s.reviewers[0], participant: 'Grok', source: 'xAI CLI' }],
+    };
+    const stale = answersFor(r, { change: { ...answers.change, body: answers.change.body.replace('複審者**：Beta', '複審者**：Grok') } });
+    fs.writeFileSync(rec.outFile, `🤖 Grok｜來源：xAI CLI｜審 \`${r.head.slice(0, 7)}\`｜r1｜結論：通過\n\n### 本輪實際用的設定\n- synthetic\n\n### 清單逐項結果\n- synthetic\n`);
+    const refused = main(['--post', '7', '--dir', dir], { settings: residual, platform: fakePlatform(stale), runPost });
+    assert.equal(refused.code, 2, `${refused.lines.join('\n')}；${hint}`);
+    assert.match(refused.lines[0], /本輪複審者的識別值是「Grok」：Grok 座位已退役/u, hint);
+    assert.equal(posted.length, 0, `退役座位不可呼叫貼結論指令；${hint}`);
+
+    // 對照：同一場次換回現役的 Beta 與它自己的結論，照常代貼一次（證明擋下來的是識別值，不是場次或正文壞了）
+    fs.writeFileSync(recFile, recOrig);
+    const okBody = `🤖 Beta｜來源：beta CLI｜審 \`${r.head.slice(0, 7)}\`｜r1｜結論：通過\n\n### 本輪實際用的設定\n- m-strong / max\n\n### 清單逐項結果\n- 全過\n`;
+    fs.writeFileSync(rec.outFile, okBody);
+    const ok = main(['--post', '7', '--dir', dir], { settings: s, platform: fakePlatform(answers), runPost });
+    assert.equal(ok.code, 0, ok.lines.join('\n'));
+    assert.deepEqual(posted, [okBody], hint);
+  } finally {
+    close('7', { settings: s, dir, leftoverRoots: [] });
+  }
+});
+
 test('通用解包（Claude 等 CLI 的 JSON／NDJSON 輸出）：取最後的 result 正文、各種排版都收；過程裡出現 🤖 不算、最後正文有才擋；掃描提示範本的契約字句都在（原在 tests/grok-strict-regression.test.js，2026-12-17 Grok 退役時那份拆掉、這幾題搬來）', async (t) => {
   const head = '1234567890abcdef1234567890abcdef12345678';
   const head7 = head.slice(0, 7);
