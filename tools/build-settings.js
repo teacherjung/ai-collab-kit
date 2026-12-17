@@ -198,7 +198,10 @@ function build(data) {
   // 掃不掃照路徑表判（G1；擁有者 2026-12-17「用 Codex 寬版」），跟風險級別是兩張表：一個檔對上幾列取「掃」，沒列到的算要掃
   out.push('', '掃描表（規矩 G1；一個路徑對上幾列，有一列是「掃」就掃；沒列到的路徑算要掃；整張是「未設定」＝沒登記，每支都掃）：', '');
   out.push('| 路徑家族（正規式） | 掃不掃 | 為什麼 |', '|---|---|---|');
-  for (const f of ((data.scanPaths || {}).families || [{ pattern: '未設定', scan: '未設定', why: '未設定' }])) {
+  const scanFamilies = data.scanPaths === undefined ? [{ pattern: '未設定', scan: '未設定', why: '未設定' }] : (data.scanPaths || {}).families;
+  // 空表跟壞表同一種：分級腳本讀到會當壞表、全部算要掃，這裡先擋下來，不印一張沒有列的表
+  if (!Array.isArray(scanFamilies) || !scanFamilies.length) throw new Error('掃描表（scanPaths.families）要是不空的陣列；沒登記就整段拿掉或填「未設定」');
+  for (const f of scanFamilies) {
     if (!f || typeof f !== 'object') throw new Error('掃描表有一筆不是物件');
     if (f.pattern !== '未設定') {
       if (typeof f.pattern !== 'string' || !f.pattern.startsWith('^')) throw new Error(`掃描表有一筆樣式沒以 ^ 開頭：${JSON.stringify(f.pattern)}`);
