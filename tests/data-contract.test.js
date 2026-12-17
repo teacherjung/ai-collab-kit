@@ -278,6 +278,8 @@ test('設定資料的每一條契約，各有一發壞資料釘著', () => {
     ['掃描表的樣式沒以 ^ 開頭', mutateS((d) => { d.scanPaths = { families: [{ pattern: 'lib/', scan: '掃', why: '程式' }] }; })],
     ['掃描表的樣式不是合法正規式', mutateS((d) => { d.scanPaths = { families: [{ pattern: '^lib/(', scan: '掃', why: '程式' }] }; })],
     ['掃描表有一筆不是物件', mutateS((d) => { d.scanPaths = { families: ['^lib/'] }; })],
+    ['掃描表是空的', mutateS((d) => { d.scanPaths = { families: [] }; })],
+    ['掃描表沒有 families', mutateS((d) => { d.scanPaths = {}; })],
     ['快速通道（AI）的清單不是陣列', mutateS((d) => { d.fastLane = { ai: { files: '^BACKLOG', commentOnly: [], never: [] } }; })],
     ['快速通道（AI）的樣式沒以 ^ 開頭', mutateS((d) => { d.fastLane = { ai: { files: ['BACKLOG\\.md$'], commentOnly: [], never: [] } }; })],
     ['快速通道（AI）的樣式不是合法正規式', mutateS((d) => { d.fastLane = { ai: { files: [], commentOnly: ['^tools/(['], never: [] } }; })],
