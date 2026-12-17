@@ -3025,33 +3025,14 @@ async function runBoxChild(command, args, options, deps = {}) {
   if (deps.signal?.aborted) return beforeSpawn('cancelled');
   try { deps.onStart?.({ startedAt, deadline, wallMs, cleanupMs }); }
   catch { return beforeSpawn('record_failed'); }
-  const pgidRecordFile = process.env.ACK_PROBE_PGID_FILE || (options && options.env && options.env.ACK_PROBE_PGID_FILE);
-  const recordProbePgid = (line) => {
-    if (typeof pgidRecordFile !== 'string' || pgidRecordFile.trim() === '') return true;
-    try {
-      fs.appendFileSync(pgidRecordFile, `${line}\n`);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (!recordProbePgid('starting')) return beforeSpawn('record_failed');
+  // 點火試跑（--probe，#158 拿掉）留下的 ACK_PROBE_PGID_FILE 寫檔鉤子 2026-12-17 一起拆了（理財 #783 掃描第 5 條；沒有程式或考題設它）
   let child;
   try { child = (deps.spawnChild || spawn)(command, args, { ...options, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
   catch {
-    recordProbePgid('aborted');
     return beforeSpawn('spawn_failed');
   }
   const pid = child.pid;
   const trustedPid = Number.isSafeInteger(pid) && pid > 1;
-  if (trustedPid) {
-    if (!recordProbePgid(`pid:${pid}`)) {
-      try { kill(-pid, 'SIGKILL'); } catch { /* ignore */ }
-      return beforeSpawn('record_failed');
-    }
-  } else {
-    recordProbePgid('aborted');
-  }
   let stdout = '';
   let stderr = '';
   let closed = false;
