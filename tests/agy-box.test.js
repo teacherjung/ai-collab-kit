@@ -577,7 +577,7 @@ test('⑨只用凍結副本：沒給執行檔時找 --agy-version 那一版的�
   assert.deepEqual(fs.readdirSync(work).filter((n) => n.startsWith('ack-agy-box-')), [], '箱子要刪掉');
 });
 
-test('⑨隔離箱共用的失敗診斷：agy 退非零時「執行觀測」只投影白名單、不帶回覆與請求內容；共用子程序的預設期限（#161 掃描第 2 條）', async () => {
+test('⑨隔離箱共用的失敗診斷：agy 退非零時「執行觀測」只投影白名單、不帶回覆與請求內容；共用子程序兩個預設期限的常數值（實際接線的期限斷言還在 Grok 大題；#161 掃描第 2 條）', async () => {
   const secret = 'SYNTHETIC-AGY-DIAGNOSTIC-CONTENT';
   const diagnostic = { trigger: 'deadline', vetoTrigger: 'cancelled', childExitCode: 0, childSignalled: false, groupState: 'unknown', pipesClosed: true, cleanupFailed: true, elapsedMs: 123,
     stdout: secret, stderr: secret, url: `https://example.invalid/${secret}`, headers: { authorization: secret }, path: `/synthetic/${secret}`, error: new Error(secret) };
