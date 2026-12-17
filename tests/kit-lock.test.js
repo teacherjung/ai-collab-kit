@@ -792,6 +792,19 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
     assert.equal(out.lines[0], '共用檔走法：一般流程——判不出：主幹那一版的 settings.json 沒有 A5 那一列寫「改到禁區清單」算哪些檔（錢的攔截器的名單不自己縮）', `${what}：${out.lines.join('\n')}`);
   }
   r.git('checkout', '-q', syncHead);
+  // A5 那一列混著讀得出的檔名與沒有副檔名的檔、資料夾：寫出來的路徑（或它的上層資料夾）原樣出現就算，不只靠讀得出來的檔名（#168 r4 R4-1）
+  r.git('checkout', '-q', '-B', 'a5-mixed', base);
+  r.put('settings.json', settingsOf({ tools: ['pay'] }, '、整份 Dockerfile、scripts/git-hooks/ 底下、db/migrations 那一層'));
+  r.commit('A5 點名沒有副檔名的檔與資料夾');
+  const mixed = r.git('rev-parse', 'HEAD').trim();
+  r.git('checkout', '-q', syncHead);
+  const viaMixed = (...more) => lock.route(r.root, { kit: r.kit, base: mixed, head: syncHead, files: files('tools/a.js', 'kit-lock.json', ...more) }).lines[0];
+  for (const p of ['Dockerfile', 'DOCKERFILE', 'scripts/git-hooks/pre-push', 'db/migrations/001.sql']) {
+    assert.match(viaMixed(p), new RegExp(`^共用檔走法：一般流程——動到錢的攔截器的檔（${p.replace(/[.*+?^${}()|[\]\\/]/gu, '\\$&')}）`, 'u'), `${p}：A5 那一列寫出來了`);
+  }
+  for (const p of ['scripts/other.sh', 'x/Dockerfile', 'db/other.sql', 'lib/git-hooks/a.js']) {
+    assert.match(viaMixed(p), /^共用檔走法：分段——/u, `${p}：A5 那一列沒寫到它`);
+  }
 
   // 不適用與判不出：都退 0，判不出＝一般流程
   for (const [what, out, want] of [
@@ -887,6 +900,11 @@ test('--route 的一般流程名單：這棵樹的設定 A5 那一列「改到�
   assert.equal(lock.forbiddenBlock('{"a":1}'), lock.forbiddenBlock('{"forbidden":null}'), '沒有那一塊＝null');
   assert.equal(lock.a5Named('{ 讀不懂'), null);
   assert.equal(lock.a5Named(JSON.stringify({ locations: [{ rules: 'A5', where: '改到禁區清單＝問擁有者（見 B1）' }] })), null, '寫了卻讀不出檔名＝判不出（#168 掃描 3）');
+  assert.equal(lock.a5Text(JSON.stringify({ locations: [{ rules: 'A5', where: '叫停看留言' }] })), null, '那一列沒寫「改到禁區清單」');
+  // 寫出來的路徑原樣出現就算（不必有副檔名、上層資料夾寫到哪一層都算）；前後要不是路徑字元（#168 r4 R4-1）
+  const said = '改到禁區清單：Dockerfile、scripts/git-hooks/ 底下、db/migrations 那一層、lib 底下、tools/a.js';
+  for (const p of ['Dockerfile', 'scripts/git-hooks/x', 'db/migrations/1.sql', 'lib/a/b.js', 'tools/a.js', 'TOOLS/A.JS']) assert.equal(lock.mentionedIn(said, p), true, p);
+  for (const p of ['x/Dockerfile', 'Dockerfile.bak', 'scripts/x', 'db/x.sql', 'libx/a.js', 'a.js', 'tools/a.jsx']) assert.equal(lock.mentionedIn(said, p), false, p);
   const named = lock.a5Named(JSON.stringify(readSettings()));
   if (named === null) { t.skip('這棵樹設定的 A5 那一列沒寫「改到禁區清單」算哪些檔（假設定或還沒填）：只核了固定提醒那幾樣與讀法'); return; }
   // 靜態名單是地板（設定讀不到時也守得住共用的那幾樣）：A5 那一列點名的共用檔都要在上面
