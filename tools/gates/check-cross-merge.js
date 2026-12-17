@@ -96,13 +96,6 @@ function realRepo(run) {
   return {
     root: (cwd) => { const r = run(['git', 'rev-parse', '--show-toplevel'], cwd); return r.status === 0 ? r.stdout.trim() : null; },
     has: (root, sha) => run(['git', 'cat-file', '-e', `${sha}^{commit}`], root).status === 0,
-    branchSha: (root, branch) => {
-      for (const ref of [`refs/remotes/origin/${branch}^{commit}`, `refs/heads/${branch}^{commit}`]) {
-        const r = run(['git', 'rev-parse', '--verify', '--quiet', ref], root);
-        if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
-      }
-      return null;
-    },
     isAncestor: (root, ancestor, descendant) => run(['git', 'merge-base', '--is-ancestor', ancestor, descendant], root).status === 0,
     worktreeAdd: (root, dir, sha) => run(['git', 'worktree', 'add', '--detach', '-q', dir, sha], root),
     /** 回 { ok } 或 { ok:false, unmerged:[…] } 或 { ok:false, unmerged:null, detail }（失敗卻沒有未合併檔案） */
@@ -163,39 +156,33 @@ function gateRun(changeId, { settings = readSettings(), platform = { ask }, run 
   if (!mainBranch || mainBranch === UNSET) return { code: 2, lines: [`專案設定裡的主幹分支名還是「${UNSET}」：不知道要跟哪一條試合併，不放行。`] };
   const checks = checksOf(settings);
   if (!checks) return { code: 2, lines: ['專案設定裡沒有登記三關指令：什麼都沒跑就說合起來是綠的，比不跑更危險，不放行。'] };
+  // 主幹的版本只認平台回報的：本機的主幹參照可能忘了抓、停在舊版，拿它當最新的會誤放行（#171 掃描第 1、3 條）
+  const askMain = () => {
+    const b = platform.ask('branchSha', { branch: mainBranch }, { settings });
+    if (!b || typeof b.sha !== 'string' || !b.sha) throw new PlatformError(`平台沒有回報主幹 ${mainBranch} 的版本`);
+    return b.sha;
+  };
+  const cantAsk = (e, what) => {
+    if (e instanceof PlatformError || (e && e.name === 'PlatformError')) return { code: 2, lines: [`跨變更試合併閘：${what}（${e.message}）——查不到一律當未通過。`] };
+    throw e;
+  };
   let self;
-  let remoteMainSha = null;
-  const hasPlatformBranchSha = Boolean(settings.platform && settings.platform.operations && settings.platform.operations.branchSha);
+  let mainSha;
   try {
     self = platform.ask('change', { change: String(changeId) }, { settings });
-    if (hasPlatformBranchSha || platform.ask !== ask) {
-      try {
-        const b = platform.ask('branchSha', { branch: mainBranch }, { settings });
-        if (b && !Array.isArray(b) && typeof b.sha === 'string') remoteMainSha = b.sha;
-      } catch (e) {
-        if (hasPlatformBranchSha) throw e;
-      }
-    }
-  } catch (e) {
-    if (e instanceof PlatformError || (e && e.name === 'PlatformError')) return { code: 2, lines: [`跨變更試合併閘：問不到平台（${e.message}）——查不到一律當未通過。`] };
-    throw e;
-  }
+    mainSha = askMain();
+  } catch (e) { return cantAsk(e, '問不到平台'); }
   const root = repo.root(cwd);
   if (!root) return { code: 2, lines: ['這裡不是版本控制的工作樹：不知道要在哪棵樹上試合併，不放行。'] };
-  const mainSha = remoteMainSha || repo.branchSha(root, mainBranch);
-  if (!mainSha || !repo.has(root, mainSha)) {
-    return {
-      code: 2,
-      lines: [`本機找不到主幹 ${mainBranch} 的最新版本${remoteMainSha ? `（${remoteMainSha}）` : ''}：請先 git fetch origin ${mainBranch} 抓下來再跑，查不到不放行。`],
-    };
-  }
+  if (!repo.has(root, mainSha)) return { code: 2, lines: [`本機找不到主幹 ${mainBranch} 的最新版本（${mainSha}）：請先 git fetch origin ${mainBranch} 抓下來再跑，查不到不放行。`] };
   if (!repo.has(root, self.headSha)) return { code: 2, lines: [`本機沒有這一支的版本（${self.id}）：先抓下來再跑，查不到不放行。`] };
   if (repo.isAncestor(root, mainSha, self.headSha)) return { code: 0, lines: [evaluate([]).message] };
   const v = evaluate([tryMerge({ repo, run, root, selfSha: self.headSha, otherSha: mainSha, otherId: `主幹-${mainBranch}`, prepare: checks.prepare, commands: checks.commands })]);
-  // 試合併要跑好幾分鐘：試完再問一次主幹，途中又前進＝剛才試的已經不是最新的，不放行
-  let mainNow;
-  try { mainNow = remoteMainSha ? platform.ask('branchSha', { branch: mainBranch }, { settings }).sha : repo.branchSha(root, mainBranch); } catch { mainNow = null; }
-  if (v.code === 0 && mainNow !== mainSha) return { code: 2, lines: [`試合併途中主幹 ${mainBranch} 又前進了（或問不到它）：先 git fetch，再從頭重跑。`] };
+  if (v.code === 0) { // 試合併要跑好幾分鐘：綠的才再問一次主幹，途中又前進＝剛才試的已經不是最新的，不放行
+    let mainNow;
+    try { mainNow = askMain(); } catch (e) { return cantAsk(e, '合起來是綠的，但試完再問主幹時問不到平台'); }
+    if (mainNow !== mainSha) return { code: 2, lines: [`試合併途中主幹 ${mainBranch} 又前進了：先 git fetch，再從頭重跑。`] };
+  }
   return { code: v.code, lines: v.message.split('\n') };
 }
 
