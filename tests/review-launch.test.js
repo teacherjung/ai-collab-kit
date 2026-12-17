@@ -4425,7 +4425,7 @@ test('⑭一鍵執行（--run）與收樹清除容器（--purge）：複審與�
         fs.rmSync(path.join(r.dir, 'deep'), { recursive: true, force: true });
       }
 
-      // R4 與 BACKLOG.md 第 89 行：materializeIsolatedGitRepo 驗證 cp 退非零、啟動失敗、部分複製皆須拋錯（原本另經 runGrokExec 核不啟動模型、不代貼；2026-12-17 Grok 退役拆掉）
+      // R4：materializeIsolatedGitRepo 驗證 cp 退非零、啟動失敗、部分複製皆須拋錯（原本另經 runGrokExec 核不啟動模型、不代貼；2026-12-17 Grok 退役拆掉）
       const isoScanLaunch = main(['--scan', '7', '--dir', dir], {
         settings: s,
         platform: fakePlatform(wsWithPass),
