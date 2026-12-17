@@ -726,8 +726,8 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
 
   const light = go(files('tools/a.js', 'kit-lock.json'));
   assert.equal(light.code, 0, light.lines.join('\n'));
-  assert.deepEqual(light.lines, ['共用檔走法：輕量一輪——整支只有共用段：只核下面這行機器證據、自己向平台列一次改了哪些檔，與雲端全綠；共用檔不逐檔審、不突變、不重掃（照樣讀得到、可以引用），仍要給正式結論', proof]);
-  assert.deepEqual(go(files('tools/a.js', 'kit-lock.json', 'lib/own.js')).lines, ['共用檔走法：分段——共用段不逐檔審、不重掃；專案自己的 1 個檔照一般流程審：lib/own.js', proof]);
+  assert.deepEqual(light.lines, ['共用檔走法：輕量一輪——整支只有共用段：只核下面這行機器證據、自己向平台列一次改了哪些檔，與雲端全綠；共用檔不逐檔審、不突變（照樣讀得到、可以引用），掃不掃照掃描表，仍要給正式結論', proof]);
+  assert.deepEqual(go(files('tools/a.js', 'kit-lock.json', 'lib/own.js')).lines, ['共用檔走法：分段——共用段不逐檔審（掃不掃照掃描表）；專案自己的 1 個檔照一般流程審：lib/own.js', proof]);
   assert.match(go(files('tools/a.js', 'kit-lock.json', '.github/workflows/collab-fields.yml')).lines[0], /^共用檔走法：一般流程——專案自己的檔裡有雲端設定（\.github\/workflows\/collab-fields\.yml）：印這一行的雲端被這一支改過/u);
   const guarded = go(files('tools/forbidden-tools.js', 'kit-lock.json'));
   assert.equal(guarded.code, 0);

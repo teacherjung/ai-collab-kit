@@ -728,8 +728,8 @@ function route(root = ROOT, { kit, base, files, expect = null } = {}) {
   if (guard.length) return say('一般流程', `動到錢的攔截器的檔（${guard.join('、')}）：照一般流程審、照掃描表掃`, [proof]);
   const cloud = t.own.filter((p) => p.toLowerCase().startsWith('.github/'));
   if (cloud.length) return say('一般流程', `專案自己的檔裡有雲端設定（${cloud.join('、')}）：印這一行的雲端被這一支改過，這一行不能當證據`, [proof]);
-  if (!t.own.length) return say('輕量一輪', '整支只有共用段：只核下面這行機器證據、自己向平台列一次改了哪些檔，與雲端全綠；共用檔不逐檔審、不突變、不重掃（照樣讀得到、可以引用），仍要給正式結論', [proof]);
-  return say('分段', `共用段不逐檔審、不重掃；專案自己的 ${t.own.length} 個檔照一般流程審：${t.own.join('、')}`, [proof]);
+  if (!t.own.length) return say('輕量一輪', '整支只有共用段：只核下面這行機器證據、自己向平台列一次改了哪些檔，與雲端全綠；共用檔不逐檔審、不突變（照樣讀得到、可以引用），掃不掃照掃描表，仍要給正式結論', [proof]);
+  return say('分段', `共用段不逐檔審（掃不掃照掃描表）；專案自己的 ${t.own.length} 個檔照一般流程審：${t.own.join('、')}`, [proof]);
 }
 
 /** 這棵樹的歷史裡（HEAD 往回）出現過清單嗎；還沒有任何提交＝沒有。 */
