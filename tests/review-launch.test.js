@@ -2157,6 +2157,36 @@ test('隔離箱共用的有界子程序正常、非零、逾時與取消皆收�
   }
 });
 
+// 原本在 Grok 大題的「真正 pipe 跨 UTF-8」子題（2026-12-17 隨 Grok 退役拆掉時一起不見，#162 r4 R4-1 搬回共用題）：
+// Antigravity 執行器照舊經 runBoxChild 收子程序輸出，多位元組字元被切在兩次寫入之間時要接得回來，不能變成替代字元。
+test('隔離箱共用的有界子程序：stdout、stderr 的多位元組字元被切在兩次寫入之間，收回來仍逐字相同（真的子程序管線）', async () => {
+  const { runBoxChild } = require('../tools/review-launch');
+  const { gitEnv } = require('../tools/git-env');
+  const hint = '檢查 tools/review-launch.js 的 runBoxChild 有沒有對 stdout、stderr 設 setEncoding(\'utf8\')，重跑 node --test tests/review-launch.test.js';
+  const outText = '合成輸出😀完成\n第二行：中文與表情🤖\n';
+  const errText = '合成錯誤😀訊息';
+  // 每一個多位元組字元都從第一個位元組後面切開，分兩次寫、中間隔一段時間，讓它們落在不同的資料區塊
+  const source = `
+    const split = (stream, text, gap) => {
+      const b = Buffer.from(text);
+      const cuts = [];
+      for (let i = 0; i < b.length; i += 1) if (b[i] >= 0xc0) cuts.push(i + 1);
+      let from = 0;
+      const pieces = cuts.map((c) => { const p = b.subarray(from, c); from = c; return p; }).concat([b.subarray(from)]);
+      let k = 0;
+      const next = () => { if (k < pieces.length) { stream.write(pieces[k]); k += 1; setTimeout(next, gap); } };
+      next();
+    };
+    split(process.stdout, ${JSON.stringify(outText)}, 5);
+    split(process.stderr, ${JSON.stringify(errText)}, 7);
+  `;
+  const result = await runBoxChild(process.execPath, ['-e', source], { env: gitEnv() }, { wallMs: 10000, cleanupMs: 2000 });
+  assert.equal(result.status, 0, `${cleanupFailureEvidence(result)}；${hint}`);
+  assert.equal(result.stdout, outText, `stdout 要逐字相同；${hint}`);
+  assert.equal(result.stderr, errText, `stderr 要逐字相同；${hint}`);
+  assert.equal(result.stdout.includes('\ufffd') || result.stderr.includes('\ufffd'), false, hint);
+});
+
 test('隔離箱共用的有界子程序：清理期間的首個否決保留原始退出與安全診斷', async () => {
   const { runBoxChild } = require('../tools/review-launch');
   const { EventEmitter } = require('node:events');
