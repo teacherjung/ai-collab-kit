@@ -2687,7 +2687,7 @@ function observeCleanupKill(events, getPid, kill) {
   };
 }
 
-test('Grok 清理考題診斷先投影且觀測不改呼叫結果', () => {
+test('隔離箱共用的清理考題診斷先投影且觀測不改呼叫結果', () => {
   const secret = 'SYNTHETIC-UNSAFE-CLEANUP-CONTENT';
   const events = [];
   const calls = [];
@@ -2752,7 +2752,7 @@ test('隔離箱共用的有界子程序正常、非零、逾時與取消皆收�
   }
 });
 
-test('Grok 清理期間的首個否決保留原始退出與安全診斷', async () => {
+test('隔離箱共用的有界子程序：清理期間的首個否決保留原始退出與安全診斷', async () => {
   const { runBoxChild } = require('../tools/review-launch');
   const { EventEmitter } = require('node:events');
   const { PassThrough } = require('node:stream');

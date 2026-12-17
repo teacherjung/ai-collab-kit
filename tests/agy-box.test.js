@@ -577,6 +577,28 @@ test('⑨只用凍結副本：沒給執行檔時找 --agy-version 那一版的�
   assert.deepEqual(fs.readdirSync(work).filter((n) => n.startsWith('ack-agy-box-')), [], '箱子要刪掉');
 });
 
+test('⑨隔離箱共用的失敗診斷：agy 退非零時「執行觀測」只投影白名單、不帶回覆與請求內容；共用子程序的預設期限（#161 掃描第 2 條）', async () => {
+  const secret = 'SYNTHETIC-AGY-DIAGNOSTIC-CONTENT';
+  const diagnostic = { trigger: 'deadline', vetoTrigger: 'cancelled', childExitCode: 0, childSignalled: false, groupState: 'unknown', pipesClosed: true, cleanupFailed: true, elapsedMs: 123,
+    stdout: secret, stderr: secret, url: `https://example.invalid/${secret}`, headers: { authorization: secret }, path: `/synthetic/${secret}`, error: new Error(secret) };
+  const { result } = await runBox({ agy: () => ({ status: 1, stdout: '', stderr: secret, diagnostic }) });
+  assert.equal(result.code, 2);
+  const line = result.lines.find((x) => x.startsWith('執行觀測：'));
+  assert.ok(line, '退非零要帶有限的執行觀測');
+  assert.deepEqual(JSON.parse(line.slice('執行觀測：'.length)), {
+    trigger: 'deadline', vetoTrigger: 'cancelled', childExitCode: 0, childSignalled: false, groupState: 'unknown', pipesClosed: true, cleanupFailed: true, elapsedMs: 123,
+  });
+  assert.equal(JSON.stringify(result).includes(secret), false, '回覆與請求內容都不可出現在結果裡');
+  const bad = await runBox({ agy: () => ({ status: 1, stdout: '', stderr: '', diagnostic: { trigger: secret, vetoTrigger: secret, groupState: secret, childExitCode: secret, elapsedMs: secret } }) });
+  const safe = bad.result.lines.find((x) => x.startsWith('執行觀測：'));
+  assert.deepEqual(JSON.parse(safe.slice('執行觀測：'.length)), {
+    trigger: 'unknown', vetoTrigger: 'unknown', childExitCode: null, childSignalled: null, groupState: 'unknown', pipesClosed: null, cleanupFailed: null, elapsedMs: null,
+  });
+  assert.equal(JSON.stringify(bad.result).includes(secret), false);
+  assert.equal(rl.BOX_WALL_MS, 60 * 60 * 1000, '共用子程序整場上限一小時');
+  assert.equal(rl.BOX_CLEANUP_MS, 10000, '共用子程序收尾寬限十秒');
+});
+
 test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束、退非零、沒有輸出', async () => {
   let outsideLogin = null;
   const otherShape = ['GOCSPX', '-', 'Qq1Ww2Ee3Rr4Tt5Yy6Uu7'].join('');
