@@ -26,7 +26,7 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
     ['AI 甲', 'Claude', 'teacherjung'],
     ['AI 乙', 'Codex', 'teacherjung'],
     ['AI 丙（2026-12-16 起不再派工、2026-12-17 拆掉它的執行器與 reviewers 那一列；這一列留著只為認歷史留言的 Grok 身分）', 'Grok', 'teacherjung'],
-    ['AI 丁', 'Gemini', 'teacherjung'],
+    ['AI 丁（2026-12-18 起不再派工、拿掉 reviewers 那一列；這一列留著只為認歷史留言的 Gemini 身分）', 'Gemini', 'teacherjung'],
     ['AI 戊', 'Antigravity', 'teacherjung'],
     ['一般裁示代理（Fable 5.2 最高推理 claude-fable-5-2／max；擁有者 2026-12-16 裁示套件照理財 11/30、12/08 兩則辦理）；另管 owner-delegated 路由的三類：個資公開（B5 本人個人狀況除外）、刪除、讓檢查變鬆；錢與禁區、A5 本人點頭、要本人親眼看的驗收與 G2 疑似破口除外', 'Fable', 'teacherjung'],
   ]);
@@ -42,9 +42,9 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.equal(s.platform.project, 'teacherjung/ai-collab-kit');
   assert.deepEqual(s.platform.clearEnv, ['GH_REPO', 'GH_HOST']);
   assert.deepEqual(s.reviewers.map((r) => [r.participant, r.strongest, r.second, r.maxEffort, r.autoMode, r.source]), [
-    ['Claude', 'claude-opus-5-5-high', 'claude-sonnet-5-5-high', 'high', 'auto', 'Claude CLI'],
+    // 2026-12-18 擁有者「a（只開 Claude 和 Codex 對調）」：Claude 這一席改官方 claude -p、最高推理；Gemini 那一列拿掉
+    ['Claude', 'claude-opus-5-5', 'claude-sonnet-5-5', 'max', 'Ultracode（這一檔會自動派助手；指令不放行）', 'Claude CLI'],
     ['Codex', 'gpt-6-astra', 'gpt-6.1-sol', 'max', 'ultra（這一檔會自動派助手）', 'codex CLI'],
-    ['Gemini', 'gemini-4-argon-high', 'gemini-3.8-flash-high', 'high', 'auto', 'Gemini CLI'],
     ['Antigravity', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'xhigh', '不啟用（agentMode 設 Default，動作逐條允許）', 'Antigravity CLI'],
   ]);
   assert.deepEqual(s.gates.map((g) => g.name), [
@@ -80,12 +80,15 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.throws(() => rl.launch('1', 'Grok', { settings: s, platform: noPlatform }), /--reviewer 給的「Grok」是已退役的 Grok 座位/u, '--reviewer Grok 要被拒');
   assert.throws(() => rl.resolveScannerSpec(s, 'Grok', s.participants.map((p) => p.id)), /--scanner 給的「Grok」是已退役的 Grok 座位/u, '--scanner Grok 要被拒');
   assert.ok(!JSON.stringify(s).includes('--grok-exec'), '設定裡不再有任何一條指令走已拆掉的 --grok-exec');
-  for (const id of ['Claude', 'Gemini']) {
-    const rev = s.reviewers.find((r) => r.participant === id);
-    assert.ok(rev.command.startsWith('cd {reviewTree} && agy -p '), `${id} 複審啟動指令先切換至 {reviewTree} 並透過 agy -p 啟動`);
-    assert.ok(rev.command.includes('--add-dir {mutationCopy}'), `${id} 複審啟動指令納入突變副本`);
-    assert.ok(rev.command.includes('--output-format json'), `${id} 複審啟動指令輸出結構化 JSON 封包`);
-  }
+  // Claude 複審席：官方 claude -p，清單以外一律拒；合併、推送、提交、改審查樹與派大量助手都不在放行清單
+  const claude = s.reviewers.find((r) => r.participant === 'Claude').command;
+  assert.ok(claude.startsWith('cd {reviewTree} && claude -p '), 'Claude 複審啟動指令先切到審查樹、用官方 claude -p');
+  for (const part of ['--permission-mode dontAsk', '--add-dir {mutationCopy}', '--output-format json', '< /dev/null > {outFile}']) assert.ok(claude.includes(part), `Claude 複審啟動指令要帶 ${part}`);
+  assert.ok(!claude.includes('--dangerously-skip-permissions'), 'Claude 複審啟動指令不得略過權限');
+  const [, allowed, denied] = claude.match(/--allowedTools '([^']*)' --disallowedTools '([^']*)'/u);
+  for (const bad of ['gh pr merge', 'git push', 'git commit', 'Write', 'Workflow', 'Edit(/{reviewTree}']) assert.ok(!allowed.includes(bad), `放行清單不得有 ${bad}`);
+  for (const must of ['Bash(gh pr merge *)', 'Bash(git push *)', 'Edit(/{reviewTree}/**)']) assert.ok(denied.includes(must), `拒絕清單要有 ${must}`);
+  assert.throws(() => rl.launch('1', 'Gemini', { settings: s, platform: noPlatform }), /Gemini/u, 'Gemini 沒有複審者那一列，指名它要被拒');
   // 機器表：哪些已啟用（名字 → 狀態）；新增或停用一台都要連這裡一起改
   const states = Object.fromEntries(s.machines.map((m) => [m.name.split('（')[0], m.state]));
   assert.deepEqual(states, {
