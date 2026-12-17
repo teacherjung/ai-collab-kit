@@ -138,9 +138,13 @@ test('套件自己的掃描表照擁有者裁的類別判（G1；2026-12-17「�
   const table = scanTableOf(read());
   assert.ok(table && !table.broken, '套件的掃描表要登記好、讀得出來');
   const scans = (p) => classifyScan([p], table).scan;
+  // 要掃的這幾類要「明確對上要掃那一列」，不能只靠沒列到才算掃：那樣把某一類從表上拿掉，這一題也看不出來
+  const listedScan = (p) => { const h = classifyScan([p], table).hits[0]; return h.known && h.scan; };
   for (const p of ['package.json', '.github/workflows/ci.yml', 'tools/forbidden-tools.js', 'tools/review-launch.js', 'tools/gates/check-stacked.js',
-    'tools/merge.js', 'tools/risk-tier.js', 'tools/platform.js', 'rules.json', 'AGENTS.md', 'settings.json', 'templates/review-request.md', 'templates/hook-claude.json',
-    'tests/helpers/unfilled-settings.json', 'tools/brand-new.js', 'kit-only/settings-pin.test.js']) assert.equal(scans(p), true, `${p} 要掃`);
+    'tools/merge.js', 'tools/risk-tier.js', 'tools/platform.js', 'rules.json', 'RULES.md', 'AGENTS.md', 'settings.json', 'templates/review-request.md', 'templates/scan-record.md',
+    'templates/hook-claude.json', 'templates/ci-github.yml', 'tests/helpers/unfilled-settings.json', 'kit-only/settings-pin.test.js']) assert.equal(listedScan(p), true, `${p} 要明確列在要掃的那幾列`);
+  assert.equal(scans('tools/brand-new.js'), true, '沒列到的新程式檔算要掃');
+  assert.deepEqual(classifyScan(['tools/brand-new.js'], table).unknown, ['tools/brand-new.js']);
   for (const p of ['README.md', 'BACKLOG.md', 'GLOSSARY.md', 'MACHINES.md', 'cases/x.md', 'docs/x.md', 'manual/plain.md', 'tools/week-digest.js', 'tests/tidy-list.test.js', 'templates/progress-report.md']) {
     assert.equal(scans(p), false, `${p} 不掃`);
   }
