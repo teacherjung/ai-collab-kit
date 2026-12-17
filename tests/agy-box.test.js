@@ -484,6 +484,19 @@ test('⑨正式啟動端：工作目錄、單次設定、提示材料、登入�
   assert.ok(!seen.out.includes(ctx.boxDir));
 });
 
+// 原本在 Grok 大題的「合成 stderr 不進成功結果或失敗訊息」（2026-12-17 隨 Grok 退役拆掉）：Antigravity 這一邊也守同一件事。
+test('⑨agy 的 stderr 不進公開結果：成功時結果只取 stdout，失敗時訊息也不帶 stderr 原文', async () => {
+  const secret = 'SYNTHETIC-STDERR-ONLY-VALID-KEY-111';
+  const hint = '檢查 tools/review-launch.js 的 runAgyExec：stderr 只拿來判失敗種類，不寫進結果或訊息；重跑 node --test tests/agy-box.test.js';
+  const ok = await runBox({ agy: () => ({ status: 0, stdout: '🔍 掃描結果\n- 零發現\n', stderr: `${secret}\n` }) });
+  assert.deepEqual(ok.result, { code: 0, lines: [] }, hint);
+  assert.equal(ok.seen.out, '🔍 掃描結果\n- 零發現\n', hint);
+  const bad = await runBox({ agy: () => ({ status: 1, stdout: '', stderr: `${secret}\n`, diagnostic: { trigger: 'child_exit', childExitCode: 1 } }) });
+  assert.equal(bad.result.code, 2, hint);
+  assert.equal(bad.seen.out, null, hint);
+  assert.equal(bad.result.lines.join('\n').includes(secret), false, hint);
+});
+
 test('⑨不啟動的幾種情況：版本不符、預檢不過、登入檔不在、樹裡有指出樹外的符號連結；登入複本都還沒放進箱、箱子都刪掉', async () => {
   const cases = {
     '版本不符': [{ version: '1.5.30' }, /版本 1\.5\.30 跟設定登記、量過的 1\.5\.29 不同/u],
