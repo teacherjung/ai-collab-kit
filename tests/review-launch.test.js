@@ -1593,6 +1593,8 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
     ],
     owner: 'Boss',
     scanner: scannerCfg,
+    // 掃不掃照掃描表（G1；擁有者 2026-12-17）：tools/ 要掃、docs/ 不掃
+    scanPaths: { families: [{ pattern: '^tools/', scan: '掃', why: '程式' }, { pattern: '^docs/', scan: '不掃', why: '說明' }] },
   });
   const baseAns = answersFor(r);
   const usable = s.participants.map((p) => p.id);
@@ -1650,7 +1652,7 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
     assert.match(fastAi.lines.join('\n'), /未執行：快速通道（AI）/u);
     assert.deepEqual(fs.readdirSync(dir), [], '快速通道（AI）不開掃描樹');
 
-    // (c) 低風險表定不掃 → 印未執行：低風險，表定不掃；但若依 D4 調重（--tier 高／中 或 PR 說明「風險級別」調重）則放行開樹，若企圖調輕則拒絕
+    // (c) 掃描表判不掃 → 印未執行：掃描表判不掃；但若依 D4 調重（--tier 高／中 或 PR 說明「風險級別」調重）則放行開樹，若企圖調輕則拒絕
     const lowFiles = [{ path: 'docs/x.md', status: 'modified', previousPath: null }];
     const lowRisk = main(['--scan', '7', '--dir', dir], {
       settings: s,
@@ -1658,7 +1660,8 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
       cwd: r.dir,
     });
     assert.equal(lowRisk.code, 2);
-    assert.match(lowRisk.lines.join('\n'), /未執行：低風險，表定不掃/u);
+    assert.match(lowRisk.lines.join('\n'), /未執行：掃描表判不掃/u);
+    assert.deepEqual(fs.readdirSync(dir), [], '判不掃不開掃描樹');
 
     const passComment = verdict('Beta', 1, r.head, '通過', { id: 'pass99', createdAt: '2026-10-19T12:00:00Z' });
     const withPass = { ...baseAns, comments: [passComment] };
@@ -1702,6 +1705,7 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
     assert.equal(escalatedByBody.code, 0, escalatedByBody.lines.join('\n'));
     assert.equal(escalatedByBody.record.tier, '高');
     assert.match(escalatedByBody.prompt, /風險級別：高/u);
+    assert.match(escalatedByBody.lines.join('\n'), /掃不掃：照掃描表不掃，但依 D4 從低往重調成高，照 G1 也掃/u);
     assert.equal(main(['--scan-close', '7', '--dir', escalatedDir], { settings: s }).code, 0);
     fs.rmSync(escalatedDir, { recursive: true, force: true });
 
@@ -1716,6 +1720,20 @@ test('⑫複審後掃生命週期（G1、G2）：templates/scan-record.md 提示
     assert.match(escalatedByCli.prompt, /風險級別：中/u);
     assert.equal(main(['--scan-close', '7', '--dir', escalatedCliDir], { settings: s }).code, 0);
     fs.rmSync(escalatedCliDir, { recursive: true, force: true });
+
+    // 專案沒登記掃描表：判不出＝掃（同樣只動 docs/x.md、低風險，照樣開樹）
+    const unregisteredDir = tmp('scan-unregistered-');
+    const noTable = { ...s };
+    delete noTable.scanPaths;
+    const unregistered = main(['--scan', '7', '--dir', unregisteredDir], {
+      settings: noTable,
+      platform: fakePlatform({ ...withPass, changedFiles: lowFiles }),
+      cwd: r.dir,
+    });
+    assert.equal(unregistered.code, 0, unregistered.lines.join('\n'));
+    assert.match(unregistered.lines.join('\n'), /掃不掃：照掃描表要掃/u);
+    assert.equal(main(['--scan-close', '7', '--dir', unregisteredDir], { settings: noTable }).code, 0);
+    fs.rmSync(unregisteredDir, { recursive: true, force: true });
 
     // (d) 指定複審者尚未對當版貼通過 → 拒絕開樹
     const noPass = main(['--scan', '7', '--dir', dir], {

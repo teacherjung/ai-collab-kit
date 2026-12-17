@@ -380,27 +380,105 @@
   "高": {
    "full": "每一輪",
    "diffOnly": "不適用",
-   "afterPassFix": "全審",
-   "scan": "掃"
+   "afterPassFix": "只核差異"
   },
   "中": {
    "full": "第 1〜7 輪",
    "diffOnly": "第 8 輪起",
-   "afterPassFix": "只核差異",
-   "scan": "掃"
+   "afterPassFix": "只核差異"
   },
   "低": {
    "full": "第 1〜3 輪",
    "diffOnly": "第 4 輪起",
-   "afterPassFix": "只核差異",
-   "scan": "不掃"
+   "afterPassFix": "只核差異"
   }
+ },
+ "scanPaths": {
+  "families": [
+   {
+    "pattern": "^(\\.github/|package(-lock)?\\.json$|\\.node-version$|\\.gitignore$|tools/package\\.json$|tests/package\\.json$)",
+    "scan": "掃",
+    "why": "相依、CI"
+   },
+   {
+    "pattern": "^templates/(ci-github\\.yml|collab-fields-github\\.yml|pre-push|platform-github\\.json)$",
+    "scan": "掃",
+    "why": "CI、推送前那道門、對外連線的範本"
+   },
+   {
+    "pattern": "^(tools|tests)/(forbidden-[a-z-]+|guard-copy[a-z-]*|canary-server|claude-pin|placement|settings-data)(\\.test)?\\.js$",
+    "scan": "掃",
+    "why": "權限、金鑰：禁區清單與攔截器"
+   },
+   {
+    "pattern": "^templates/(hook-[^/]+\\.json|managed-deny-install\\.md|canary-install\\.md)$",
+    "scan": "掃",
+    "why": "權限：攔截器的掛法與安裝手續"
+   },
+   {
+    "pattern": "^docs/money-guard-[^/]+\\.md$",
+    "scan": "掃",
+    "why": "權限：錢的攔截器的判斷表"
+   },
+   {
+    "pattern": "^((tools|tests)/(review-launch|preflight|agy-box)(\\.test)?\\.js|kit-only/)",
+    "scan": "掃",
+    "why": "隔離箱、送審與掃描的啟動"
+   },
+   {
+    "pattern": "^(tools/gates/|tests/check-)",
+    "scan": "掃",
+    "why": "合併門檻：閘"
+   },
+   {
+    "pattern": "^(tools|tests)/(merge|pending-rulings|ruling-assignments|markdown-effective|time-point|risk-tier|acceptance-tier|kit-lock|run-checks|nested-failures|git-env|platform|build-settings|data-contract|settings|filled-settings|manifest|agents-entry)(\\.test)?\\.js$",
+    "scan": "掃",
+    "why": "合併門檻：閘讀的零件、分級、同步核對、三關執行器、設定契約、對外連線；AI 指示檔的考題"
+   },
+   {
+    "pattern": "^tests/(helpers/|manifest\\.json$)",
+    "scan": "掃",
+    "why": "考題共用的夾具、空白設定範本與考題清單"
+   },
+   {
+    "pattern": "^(rules\\.json|RULES\\.md|AGENTS\\.md|settings\\.json|PROJECT-SETTINGS\\.md)$",
+    "scan": "掃",
+    "why": "G1〜G3 在規矩本文、AI 指示檔、閘與掃描者的登記"
+   },
+   {
+    "pattern": "^templates/(review-request|review-fixed-dimensions|scan-record|verdict-header|self-review|third-round-self-check|ruling-record|pr-body)\\.md$",
+    "scan": "掃",
+    "why": "送審與掃描提示、結論與裁示的形狀、協作欄位（AI 照著做、閘照著讀）"
+   },
+   {
+    "pattern": "^(README|BACKLOG|GLOSSARY|MACHINES)\\.md$",
+    "scan": "不掃",
+    "why": "說明文字"
+   },
+   {
+    "pattern": "^(cases|docs|manual)/",
+    "scan": "不掃",
+    "why": "案例、說明、說明書網頁（只在擁有者要求時更新）"
+   },
+   {
+    "pattern": "^templates/(code-pitfalls|progress-report|publish-checklist)\\.md$",
+    "scan": "不掃",
+    "why": "說明文字的範本"
+   },
+   {
+    "pattern": "^(tools|tests)/(build-rules|build-casebook-index|backlog-touch|check-progress-summary|downstream-lag|stale-text|tidy-list|week-digest|casebook|rules-length|signposts|file-names)(\\.test)?\\.js$",
+    "scan": "不掃",
+    "why": "產生器與只列不擋的工具，不碰權限、資料、閘"
+   }
+  ]
  },
  "fastLane": {
   "ai": {
    "files": [
     "^BACKLOG\\.md$",
-    "^cases/[^/]+\\.md$"
+    "^cases/[^/]+\\.md$",
+    "^(README|MACHINES|GLOSSARY)\\.md$",
+    "^manual/(handbook|plain)\\.md$"
    ],
    "commentOnly": [
     "^tools/.+\\.js$",

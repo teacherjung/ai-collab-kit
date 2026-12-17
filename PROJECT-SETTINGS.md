@@ -79,7 +79,7 @@ default 是全專案預設路由；其餘識別值只供明列範圍。依裁示
 
 ## 四、掃描發射者（規矩 A1、G1、G4）
 
-- 掃描者識別值：Antigravity；怎麼起：Antigravity CLI（agy，Gemini 4 Neon XHigh），經 node tools\/review\-launch\.js \-\-scan \<編號\> 在暫存掃描樹啟動；實際由 node tools\/review\-launch\.js \-\-agy\-exec 的隔離箱執行（當初仿已拆掉的 Grok 箱：macOS Seatbelt 預設拒絕、隔離 git 複本、擁有者另外登入的箱子專用登入以複本進箱並隨箱刪；箱裡不給終端、只准讀隔離樹與提示檔；擋得住與守不到的範圍見 reviewers 的 Antigravity 列），掃完由 \-\-scan\-post 核對樹乾淨、標頭合規且不含複審結論記號後代貼 🔍 掃描留言，再用 \-\-scan\-close 收樹；步驟見 README「本倉庫自己怎麼合併」的掃描那一項（沒有掃描者＝照風險級別要掃的那幾支，掃描紀錄寫「未執行：本專案無掃描者」，由下面指定的那一方記錄並轉正式；表定不掃的照規矩 G1）
+- 掃描者識別值：Antigravity；怎麼起：Antigravity CLI（agy，Gemini 4 Neon XHigh），經 node tools\/review\-launch\.js \-\-scan \<編號\> 在暫存掃描樹啟動；實際由 node tools\/review\-launch\.js \-\-agy\-exec 的隔離箱執行（當初仿已拆掉的 Grok 箱：macOS Seatbelt 預設拒絕、隔離 git 複本、擁有者另外登入的箱子專用登入以複本進箱並隨箱刪；箱裡不給終端、只准讀隔離樹與提示檔；擋得住與守不到的範圍見 reviewers 的 Antigravity 列），掃完由 \-\-scan\-post 核對樹乾淨、標頭合規且不含複審結論記號後代貼 🔍 掃描留言，再用 \-\-scan\-close 收樹；步驟見 README「本倉庫自己怎麼合併」的掃描那一項（沒有掃描者＝掃描表判要掃的那幾支，掃描紀錄寫「未執行：本專案無掃描者」，由下面指定的那一方記錄並轉正式；判不掃的照規矩 G1）
 - 誰指派、登記在哪：掃描發射者＝起得了掃描者的那一方（定義＝RULES A1、G4）；本倉庫現況＝實作者。擁有者 2026\-12\-09 指示掃描全部改用 Antigravity 的 Gemini Neon 最高推理（原話見 AGENTS\.md「擁有者的常設指示」）；之前登記的 Grok（擁有者 2026\-10\-18 指派）2026\-12\-16 起退役（擁有者「不要Grok這個座位了」），reviewers 那一列已拿掉，帶 \-\-scanner Grok、\-\-reviewer Grok 都會被拒。要換現況＝想換的那一方自己實測、貼出可重跑的結果，再問裁示者
 - 兩方都起得了時：由實作者發射（實作者自己起不了時改問裁示者或照下一格記錄未執行）
 - 沒有合格者時，誰記錄未執行、誰轉正式：沒有任何一方起得了時（G4），由實作者在 PR說明的「\#\#\# 複審後掃」下逐字寫「未執行：\<原因\>」並轉正式；掃得起但掃不成時（例如隔離箱拒絕啟動：agy 版本跟指令帶的 \-\-agy\-version 不同、啟動前預檢沒過、箱子專用登入不在；或 agy 碰到沒放行的動作而整輪結束，執行器退 2、不寫結果），由掃描發射者（現況實作者）寫「未執行：\<原因\>」、轉正式也由它做，不盲目重送（先看執行器印的原因；要改放行範圍或版本＝重量後改設定、走 PR）；表定不掃的照 G1；都不擋合併
@@ -162,17 +162,37 @@ default 是全專案預設路由；其餘識別值只供明列範圍。依裁示
 - 改到「金額」、「資料存取」、「機密」、「判準」、「禁區」或「閘」的做法（只是提到這些字不算）
 - 刪掉或放寬「既有考題」的行為檢查
 
-## 十、複審與掃描分級（規矩 F2、G1；複審者的模型與推理見第十一節、掃描者的見第四節）
+## 十、複審分級與掃描表（規矩 F2、G1；複審者的模型與推理見第十一節、掃描者的見第四節）
 
-| 風險級別 | 全審 | 只核差異 | 通過後照 F6 回頭改的那一輪 | 掃描 |
-|---|---|---|---|---|
-| 高 | 每一輪 | 不適用 | 全審 | 掃 |
-| 中 | 第 1〜7 輪 | 第 8 輪起 | 只核差異 | 掃 |
-| 低 | 第 1〜3 輪 | 第 4 輪起 | 只核差異 | 不掃 |
+| 風險級別 | 全審 | 只核差異 | 通過後照 F6 回頭改的那一輪（含掃描後的修改） |
+|---|---|---|---|
+| 高 | 每一輪 | 不適用 | 只核差異 |
+| 中 | 第 1〜7 輪 | 第 8 輪起 | 只核差異 |
+| 低 | 第 1〜3 輪 | 第 4 輪起 | 只核差異 |
+
+掃描表（規矩 G1；一個路徑對上幾列，有一列是「掃」就掃；沒列到的路徑算要掃；整張是「未設定」＝沒登記，每支都掃）：
+
+| 路徑家族（正規式） | 掃不掃 | 為什麼 |
+|---|---|---|
+| \^\(\\\.github\/\|package\(\-lock\)\?\\\.json\$\|\\\.node\-version\$\|\\\.gitignore\$\|tools\/package\\\.json\$\|tests\/package\\\.json\$\) | 掃 | 相依、CI |
+| \^templates\/\(ci\-github\\\.yml\|collab\-fields\-github\\\.yml\|pre\-push\|platform\-github\\\.json\)\$ | 掃 | CI、推送前那道門、對外連線的範本 |
+| \^\(tools\|tests\)\/\(forbidden\-\[a\-z\-\]\+\|guard\-copy\[a\-z\-\]\*\|canary\-server\|claude\-pin\|placement\|settings\-data\)\(\\\.test\)\?\\\.js\$ | 掃 | 權限、金鑰：禁區清單與攔截器 |
+| \^templates\/\(hook\-\[\^\/\]\+\\\.json\|managed\-deny\-install\\\.md\|canary\-install\\\.md\)\$ | 掃 | 權限：攔截器的掛法與安裝手續 |
+| \^docs\/money\-guard\-\[\^\/\]\+\\\.md\$ | 掃 | 權限：錢的攔截器的判斷表 |
+| \^\(\(tools\|tests\)\/\(review\-launch\|preflight\|agy\-box\)\(\\\.test\)\?\\\.js\|kit\-only\/\) | 掃 | 隔離箱、送審與掃描的啟動 |
+| \^\(tools\/gates\/\|tests\/check\-\) | 掃 | 合併門檻：閘 |
+| \^\(tools\|tests\)\/\(merge\|pending\-rulings\|ruling\-assignments\|markdown\-effective\|time\-point\|risk\-tier\|acceptance\-tier\|kit\-lock\|run\-checks\|nested\-failures\|git\-env\|platform\|build\-settings\|data\-contract\|settings\|filled\-settings\|manifest\|agents\-entry\)\(\\\.test\)\?\\\.js\$ | 掃 | 合併門檻：閘讀的零件、分級、同步核對、三關執行器、設定契約、對外連線；AI 指示檔的考題 |
+| \^tests\/\(helpers\/\|manifest\\\.json\$\) | 掃 | 考題共用的夾具、空白設定範本與考題清單 |
+| \^\(rules\\\.json\|RULES\\\.md\|AGENTS\\\.md\|settings\\\.json\|PROJECT\-SETTINGS\\\.md\)\$ | 掃 | G1〜G3 在規矩本文、AI 指示檔、閘與掃描者的登記 |
+| \^templates\/\(review\-request\|review\-fixed\-dimensions\|scan\-record\|verdict\-header\|self\-review\|third\-round\-self\-check\|ruling\-record\|pr\-body\)\\\.md\$ | 掃 | 送審與掃描提示、結論與裁示的形狀、協作欄位（AI 照著做、閘照著讀） |
+| \^\(README\|BACKLOG\|GLOSSARY\|MACHINES\)\\\.md\$ | 不掃 | 說明文字 |
+| \^\(cases\|docs\|manual\)\/ | 不掃 | 案例、說明、說明書網頁（只在擁有者要求時更新） |
+| \^templates\/\(code\-pitfalls\|progress\-report\|publish\-checklist\)\\\.md\$ | 不掃 | 說明文字的範本 |
+| \^\(tools\|tests\)\/\(build\-rules\|build\-casebook\-index\|backlog\-touch\|check\-progress\-summary\|downstream\-lag\|stale\-text\|tidy\-list\|week\-digest\|casebook\|rules\-length\|signposts\|file\-names\)\(\\\.test\)\?\\\.js\$ | 不掃 | 產生器與只列不擋的工具，不碰權限、資料、閘 |
 
 快速通道（AI）收的檔（規矩 F12；分級腳本照這三張判，有一張是「未設定」＝不走；不掃描、複審者第 1 輪起只核差異）：
 
-- 整檔改什麼都收（正規式）：\^BACKLOG\\\.md\$、\^cases\/\[\^\/\]\+\\\.md\$
+- 整檔改什麼都收（正規式）：\^BACKLOG\\\.md\$、\^cases\/\[\^\/\]\+\\\.md\$、\^\(README\|MACHINES\|GLOSSARY\)\\\.md\$、\^manual\/\(handbook\|plain\)\\\.md\$
 - 只改註解才收（正規式；只認 // 開頭的整行註解，不收帶 @ 或工具指示的）：\^tools\/\.\+\\\.js\$、\^tests\/\.\+\\\.js\$
 - 一律不收（正規式；先比這一張）：\^tools\/\(forbidden\-tools\|guard\-copy\|canary\-server\|claude\-pin\)\\\.js\$、\^tests\/\(forbidden\-tools\|forbidden\-defaults\|guard\-copy\|guard\-copy\-claude\|canary\-server\|claude\-pin\|placement\)\\\.test\\\.js\$、\^tests\/helpers\/guard\-rig\\\.js\$
 

@@ -128,6 +128,20 @@ test('快速通道（AI）一律不收的清單，蓋住機器表 B1 那一列�
   assert.deepEqual(missed, [], `這幾支在機器表 B1 那一列、卻沒被 fastLane.ai.never 擋：${missed.join('、')}——改 settings.json 的清單`);
   // 案例簿只收案例檔與它產生的兩份 .md；cases/index.json 是產生器讀的設定（摘要挑哪一則），不是「不是規定的字」（#96 掃描 1-4）
   const files2 = read().fastLane.ai.files.map((p) => new RegExp(p, 'u'));
-  for (const f of ['BACKLOG.md', 'cases/README.md', 'cases/DIGEST.md', 'cases/fast-lane-two-lanes.md']) assert.ok(files2.some((re) => re.test(f)), `${f} 應該收`);
-  for (const f of ['cases/index.json', 'cases/x.js', 'README.md', 'rules.json']) assert.ok(!files2.some((re) => re.test(f)), `${f} 不該整檔收`);
+  // 2026-12-17 起加收說明文字：README、機器表、用語表、說明書網頁的兩份文字（擁有者裁流程簡化②「選 a」）；規矩本文與指示檔照一般流程、說明書的產生器是程式
+  for (const f of ['BACKLOG.md', 'cases/README.md', 'cases/DIGEST.md', 'cases/fast-lane-two-lanes.md', 'README.md', 'MACHINES.md', 'GLOSSARY.md', 'manual/handbook.md', 'manual/plain.md']) assert.ok(files2.some((re) => re.test(f)), `${f} 應該收`);
+  for (const f of ['cases/index.json', 'cases/x.js', 'rules.json', 'RULES.md', 'AGENTS.md', 'manual/build.js', 'manual/build.verify.js', 'docs/README.md', 'templates/pr-body.md']) assert.ok(!files2.some((re) => re.test(f)), `${f} 不該整檔收`);
+});
+
+test('套件自己的掃描表照擁有者裁的類別判（G1；2026-12-17「用 Codex 寬版」：相依、CI、權限、隔離箱、閘、規矩與指示檔要掃；說明文字與只列不擋的工具不掃；沒列到的掃）', { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套件自己的值' }, () => {
+  const { scanTableOf, classifyScan } = require('../tools/risk-tier.js');
+  const table = scanTableOf(read());
+  assert.ok(table && !table.broken, '套件的掃描表要登記好、讀得出來');
+  const scans = (p) => classifyScan([p], table).scan;
+  for (const p of ['package.json', '.github/workflows/ci.yml', 'tools/forbidden-tools.js', 'tools/review-launch.js', 'tools/gates/check-stacked.js',
+    'tools/merge.js', 'tools/risk-tier.js', 'tools/platform.js', 'rules.json', 'AGENTS.md', 'settings.json', 'templates/review-request.md', 'templates/hook-claude.json',
+    'tests/helpers/unfilled-settings.json', 'tools/brand-new.js', 'kit-only/settings-pin.test.js']) assert.equal(scans(p), true, `${p} 要掃`);
+  for (const p of ['README.md', 'BACKLOG.md', 'GLOSSARY.md', 'MACHINES.md', 'cases/x.md', 'docs/x.md', 'manual/plain.md', 'tools/week-digest.js', 'tests/tidy-list.test.js', 'templates/progress-report.md']) {
+    assert.equal(scans(p), false, `${p} 不掃`);
+  }
 });
