@@ -80,15 +80,20 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.throws(() => rl.launch('1', 'Grok', { settings: s, platform: noPlatform }), /--reviewer 給的「Grok」是已退役的 Grok 座位/u, '--reviewer Grok 要被拒');
   assert.throws(() => rl.resolveScannerSpec(s, 'Grok', s.participants.map((p) => p.id)), /--scanner 給的「Grok」是已退役的 Grok 座位/u, '--scanner Grok 要被拒');
   assert.ok(!JSON.stringify(s).includes('--grok-exec'), '設定裡不再有任何一條指令走已拆掉的 --grok-exec');
-  // Claude 複審席：官方 claude -p。這裡只守樣板的字：哪些不得寫進放行清單、哪些一定要在拒絕清單；不驗 Claude 執行時真的怎麼判
+  // Claude 複審席：官方 claude -p。這裡只守樣板的字（兩份清單逐項釘死）；不驗 Claude 執行時真的怎麼判
   const claude = s.reviewers.find((r) => r.participant === 'Claude').command;
   assert.ok(claude.startsWith('cd {reviewTree} && claude -p '), 'Claude 複審啟動指令先切到審查樹、用官方 claude -p');
-  for (const part of ['--permission-mode dontAsk', '--add-dir {mutationCopy}', '--output-format json', '< /dev/null > {outFile}']) assert.ok(claude.includes(part), `Claude 複審啟動指令要帶 ${part}`);
+  for (const part of ['--permission-mode dontAsk', '--setting-sources user,project', '--add-dir {mutationCopy}', '--verbose', '--output-format json', '< /dev/null > {outFile}']) assert.ok(claude.includes(part), `Claude 複審啟動指令要帶 ${part}`);
   assert.ok(!claude.includes('--dangerously-skip-permissions'), 'Claude 複審啟動指令不得略過權限');
-  const [, allowed, denied] = claude.match(/--allowedTools '([^']*)' --disallowedTools '([^']*)'/u);
-  for (const bad of ['gh pr merge', 'git push', 'git commit', 'Write', 'Workflow', 'Edit(/{reviewTree}']) assert.ok(!allowed.includes(bad), `放行清單不得有 ${bad}`);
-  for (const must of ['Write', 'Workflow', 'Bash(gh pr merge *)', 'Bash(git push *)', 'Bash(git commit *)', 'Edit(/{reviewTree}/**)']) assert.ok(denied.includes(must), `拒絕清單要有 ${must}`);
+  const listOf = (flag) => (claude.match(new RegExp(`--${flag} '([^']*)'`, 'u')) || ['', ''])[1].split(',');
+  assert.deepEqual(listOf('allowedTools'), ['Read', 'Grep', 'Glob', 'Bash(node --test *)', 'Bash(npm --prefix {mutationCopy} test *)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)',
+    'Bash(git rev-parse HEAD)', 'Bash(git -C {mutationCopy} rev-parse HEAD)', 'Bash(git -C {mutationCopy} status --porcelain)', 'Bash(git -C {mutationCopy} diff *)', 'Bash(git -C {mutationCopy} checkout -- *)',
+    'Bash(gh pr view *)', 'Bash(gh pr diff *)', 'Bash(gh pr checks *)', 'Bash(gh run view *)', 'Bash(gh run list *)', 'Edit(/{mutationCopy}/**)'], 'Claude 複審席的放行清單');
+  assert.deepEqual(listOf('disallowedTools'), ['Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Workflow', 'Edit(/{reviewTree}/**)',
+    ...['gh pr comment', 'gh pr merge', 'gh pr edit', 'gh pr close', 'gh pr review', 'gh pr ready', 'git push', 'git commit', 'git checkout', 'git switch', 'git stash', 'git worktree', 'git fetch',
+      'npm install', 'npm ci', 'npx', 'node -e'].map((c) => `Bash(${c} *)`)], 'Claude 複審席的拒絕清單');
   assert.throws(() => rl.launch('1', 'Gemini', { settings: s, platform: noPlatform }), /Gemini/u, 'Gemini 沒有複審者那一列，指名它要被拒');
+  assert.throws(() => rl.resolveScannerSpec(s, 'Gemini', s.participants.map((p) => p.id)), /Gemini/u, '--scanner Gemini 也要被拒');
   // 機器表：哪些已啟用（名字 → 狀態）；新增或停用一台都要連這裡一起改
   const states = Object.fromEntries(s.machines.map((m) => [m.name.split('（')[0], m.state]));
   assert.deepEqual(states, {
