@@ -26,3 +26,39 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node tools/gates/check-collab-fields.js ${{ github.event.pull_request.number }}
+      # 同步那一支怎麼分段審（流程簡化④；擁有者 2026-12-17「Fable 分段做法」，試行到 2027-02-11；複審必驗清單第 19 項）：
+      # 用套件主幹上「清單記的那一版」的工具判（不跑這支PR自己的 tools/），改了哪些檔向平台問、套件從哪取照主幹那份清單——
+      # 這三樣受審的這一支都改不到。套件倉庫自己沒有 kit-lock.json，只印不適用。
+      - name: 共用檔走法
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FILE_COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -uo pipefail
+          # 取不到東西一律印判不出（＝一般流程）、不讓這一步紅：紅只留給 kit-lock.js 證明不了（退 1）與參數錯（退 2）
+          unknown() { echo "共用檔走法：一般流程——判不出：$1"; exit 0; }
+          if [ ! -f kit-lock.json ]; then
+            echo '共用檔走法：不適用——這棵樹沒有 kit-lock.json（套件倉庫自己，或還沒裝）'
+            exit 0
+          fi
+          files="$RUNNER_TEMP/changed-files.tsv"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "")] | @tsv' > "$files" \
+            || unknown '向平台問這一支改了哪些檔沒成功'
+          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA" || unknown '取不到主幹那一版'
+          repo=''
+          if base_lock=$(git show "$BASE_SHA:kit-lock.json" 2>/dev/null); then
+            repo=$(printf '%s' "$base_lock" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d;}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).repo||""));}catch{}});')
+          fi
+          version=$(node -e 'try{process.stdout.write(String(require("./kit-lock.json").version||""));}catch{}')
+          kit="$RUNNER_TEMP/kit"
+          tool="$RUNNER_TEMP/kit-tool"
+          if [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$version" =~ ^[0-9a-f]{40}$ ]] \
+            && git clone --quiet --no-checkout "https://github.com/$repo.git" "$kit" \
+            && git -C "$kit" merge-base --is-ancestor "$version" refs/remotes/origin/HEAD \
+            && git -C "$kit" worktree add --quiet --detach "$tool" "$version"; then
+            node "$tool/tools/kit-lock.js" --route --root "$GITHUB_WORKSPACE" --kit "$kit" --base "$BASE_SHA" --files "$files" --expect "$FILE_COUNT"
+          else
+            unknown '取不到套件主幹上清單記的那一版（套件改回私有、網路、主幹那份清單還沒有或讀不出套件來源、清單記的版本不在套件主幹上）'
+          fi

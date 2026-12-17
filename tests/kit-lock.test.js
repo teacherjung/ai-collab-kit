@@ -3,7 +3,7 @@
 //
 // 為什麼：原專案 #641 在專案就地改了 6 個共用檔、PR 說明與留言沒有一處提到套件，兩邊約 34 小時內容不同；2026-10-14 隔離重現量到舊的
 //   「記例外、事後 --write」那條路會把專案的改動在同步時換掉、例外清掉、--check 照樣全綠。
-//   清單住使用專案（kit-lock.json），--check 在使用專案的雲端三關跑、不讀套件（套件是私有倉庫、使用專案的雲端讀不到）；
+//   清單住使用專案（kit-lock.json），--check 在使用專案的雲端三關跑、不讀套件（只比這棵樹跟清單）；同步那一支的 --route 才在雲端取套件重驗；
 //   --sync、--write 在本機跑、從本機套件倉庫的那一版取清單內容。
 // 守得到的：--check 多出來、少掉、改內容、改權限各自紅並指名路徑；舊格式的空例外段照收、有內容＝退 2；清單壞掉、git 失敗＝退 2；
 //   --sync 查到已提交、暫存區、工作樹、沒追蹤、被忽略、改名、清單被手改過（改一筆、少一筆、改權限）、共用路徑上一層是連結
@@ -710,6 +710,105 @@ test('--sync 非阻擋預檢提醒：①同一倉庫其他工作樹有未提交�
   assert.equal(applied.ok, true, applied.lines.join('\n'));
 });
 
+test('--route：同步那一支怎麼分段審（流程簡化④）——受審版本上重跑同步預演過、只往前才分段；整支共用＝輕量一輪，另有專案的檔＝分段，動到攔截器或 .github＝一般流程；判不出退 0、證明不了退 1', (t) => {
+  const r = makeRepos(t);
+  const files = (...ps) => ps.map((p) => ({ path: p, previous: null }));
+  assert.deepEqual(lock.route(r.root, { files: files('tools/a.js') }).lines, ['共用檔走法：不適用——這棵樹沒有 kit-lock.json（套件倉庫自己，或還沒裝）']);
+  const noLockCommit = r.git('rev-parse', 'HEAD').trim();
+  r.write();
+  r.commit('清單');
+  const base = r.git('rev-parse', 'HEAD').trim();
+  const v2 = r.nextKit(() => { r.putKit('tools/a.js', '// 套件改了\n'); }, 'v2');
+  assert.equal(r.doSync(v2, { apply: true }).ok, true);
+  r.commit('同步 v2');
+  const go = (list, extra = {}) => lock.route(r.root, { kit: r.kit, base, files: list, ...extra });
+  const proof = `  ・機器證據：共用段 2 個路徑跟套件 acct/kit ${v2.slice(0, 7)}（在套件主幹上）逐檔相同、清單出自那一版（受審版本上重跑同步預演通過）；只往前：主幹那份清單是 ${r.v1.slice(0, 7)}`;
+
+  const light = go(files('tools/a.js', 'kit-lock.json'));
+  assert.equal(light.code, 0, light.lines.join('\n'));
+  assert.deepEqual(light.lines, ['共用檔走法：輕量一輪——整支只有共用段：只核下面這行機器證據、自己向平台列一次改了哪些檔，與雲端全綠；共用檔不逐檔審、不突變、不重掃（照樣讀得到、可以引用），仍要給正式結論', proof]);
+  assert.deepEqual(go(files('tools/a.js', 'kit-lock.json', 'lib/own.js')).lines, ['共用檔走法：分段——共用段不逐檔審、不重掃；專案自己的 1 個檔照一般流程審：lib/own.js', proof]);
+  assert.match(go(files('tools/a.js', 'kit-lock.json', '.github/workflows/collab-fields.yml')).lines[0], /^共用檔走法：一般流程——專案自己的檔裡有雲端設定（\.github\/workflows\/collab-fields\.yml）：印這一行的雲端被這一支改過/u);
+  const guarded = go(files('tools/forbidden-tools.js', 'kit-lock.json'));
+  assert.equal(guarded.code, 0);
+  assert.match(guarded.lines[0], /^共用檔走法：一般流程——動到錢的攔截器的檔（tools\/forbidden-tools\.js）：照一般流程審、照掃描表掃$/u);
+  assert.match(go([{ path: 'lib/moved.js', previous: 'tools/a.js' }]).lines[0], /^共用檔走法：分段——.*lib\/moved\.js$/u, '改名前的舊路徑在共用路徑＝也算動到共用段');
+
+  // 不適用與判不出：都退 0，判不出＝一般流程
+  for (const [what, out, want] of [
+    ['沒動到共用檔', go(files('lib/own.js', 'docs/own.md')), /^共用檔走法：不適用——這一支沒動到共用檔與清單：照一般流程$/u],
+    ['平台自報檔數對不上', go(files('tools/a.js'), { expect: 2 }), /^共用檔走法：一般流程——判不出：拿到的檔案清單 1 筆，平台自報 2 筆，對不上$/u],
+    ['沒拿到檔案清單', go([]), /^共用檔走法：一般流程——判不出：沒拿到這一支改了哪些檔$/u],
+    ['沒給主幹那一版', go(files('tools/a.js'), { base: null }), /^共用檔走法：一般流程——判不出：沒給主幹那一版（--base）$/u],
+    ['主幹那一版找不到', go(files('tools/a.js'), { base: 'f'.repeat(40) }), /^共用檔走法：一般流程——判不出：這棵樹裡找不到主幹那一版 fffffff/u],
+    ['主幹那一版還沒有清單', go(files('tools/a.js'), { base: noLockCommit }), /^共用檔走法：一般流程——主幹那一版（[0-9a-f]{7}）還沒有 kit-lock\.json：第一次裝$/u],
+    ['沒拿到套件', go(files('tools/a.js'), { kit: null }), /^共用檔走法：一般流程——判不出：沒拿到套件倉庫/u],
+  ]) {
+    assert.equal(out.code, 0, what);
+    assert.match(out.lines[0], want, `${what}：${out.lines.join('\n')}`);
+  }
+  const swapped = { ...r.lockJson(), repo: 'other/kit' };
+  r.saveLock(swapped);
+  assert.match(go(files('tools/a.js')).lines[0], /^共用檔走法：一般流程——判不出：清單記的套件從 acct\/kit 換成 other\/kit$/u, '清單換了套件來源：不拿它去核');
+  r.git('checkout', '-q', '--', lock.LOCK_FILE);
+
+  // 證明不了：退 1（雲端那一步紅）
+  r.put('tools/a.js', '// 專案就地改了套件的檔\n');
+  const edited = go(files('tools/a.js'));
+  assert.equal(edited.code, 1, edited.lines.join('\n'));
+  assert.match(edited.lines[0], /^共用檔走法：證明不了——受審版本上重跑同步預演沒過；照一般流程審，並先把它弄好（規矩 D5）$/u);
+  assert.ok(edited.lines.some((l) => /tools\/a\.js：工作樹上內容跟清單不同/u.test(l)), edited.lines.join('\n'));
+  r.git('checkout', '-q', '--', 'tools/a.js');
+  const forged = r.lockJson();
+  const body = '// 連清單一起手改\n';
+  forged.entries = forged.entries.map((e) => (e.path === 'tools/a.js' ? { ...e, blob: r.blobOf(body) } : e));
+  r.saveLock(forged);
+  r.put('tools/a.js', body);
+  r.commit('連清單一起手改');
+  assert.equal(lock.check(r.root).ok, true, '對照：--check 只比樹跟清單，照樣全綠（絆線不是鎖）');
+  const forgedOut = go(files('tools/a.js', 'kit-lock.json'));
+  assert.equal(forgedOut.code, 1, forgedOut.lines.join('\n'));
+  assert.ok(forgedOut.lines.some((l) => /清單被手改過/u.test(l)), forgedOut.lines.join('\n'));
+  r.git('reset', '-q', '--hard', 'HEAD~1');
+
+  // 往回同步：主幹那份是 v2，這一支換回 v1
+  const baseV2 = r.git('rev-parse', 'HEAD').trim();
+  r.syncFrom(r.v1);
+  r.saveLock({ repo: 'acct/kit', version: r.v1, syncedAt: '2026-09-29', entries: lsTree(r, r.v1) });
+  r.commit('換回 v1');
+  const back = lock.route(r.root, { kit: r.kit, base: baseV2, files: files('tools/a.js', 'kit-lock.json') });
+  assert.equal(back.code, 1, back.lines.join('\n'));
+  assert.match(back.lines[0], new RegExp(`^共用檔走法：證明不了——往回同步：主幹那份清單記的是套件 ${v2.slice(0, 7)}，這一支記的 ${r.v1.slice(0, 7)} 不在它之後`, 'u'));
+});
+
+test('--route 的指令入口：--files 一行一個（改名寫「新<Tab>舊」、- 讀標準輸入）、要給 --files、--expect 要是檔數；走法退 0、證明不了退 1、參數錯退 2', (t) => {
+  const r = makeRepos(t);
+  r.write();
+  r.commit('清單');
+  const base = r.git('rev-parse', 'HEAD').trim();
+  assert.deepEqual(lock.parseRouteFiles('tools/a.js\n\nlib/new.js\ttools/old.js\n./docs\\x.md\n'), [
+    { path: 'tools/a.js', previous: null }, { path: 'lib/new.js', previous: 'tools/old.js' }, { path: 'docs/x.md', previous: null },
+  ]);
+  assert.throws(() => lock.parseRouteFiles('a\tb\tc\n'), /多了 Tab/u);
+  assert.throws(() => lock.parseRouteFiles('../x\n'), /要落在專案裡/u);
+  const list = path.join(r.scratch, 'files.txt');
+  fs.writeFileSync(list, 'lib/own.js\n');
+  const ok = r.cli('--route', '--kit', r.kit, '--base', base, '--files', list, '--expect', '1');
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /^共用檔走法：不適用——這一支沒動到共用檔與清單/u);
+  const stdin = spawnSync(process.execPath, [TOOL, '--root', r.root, '--route', '--kit', r.kit, '--base', base, '--files', '-'], { cwd: os.tmpdir(), env: r.env, input: 'tools/a.js\n', encoding: 'utf8' });
+  assert.equal(stdin.status, 0, stdin.stdout + stdin.stderr);
+  assert.match(stdin.stdout, /^共用檔走法：輕量一輪/u, '從標準輸入讀');
+  r.put('tools/a.js', '// 就地改\n');
+  assert.equal(r.cli('--route', '--kit', r.kit, '--base', base, '--files', list.replace('files.txt', 'none.txt')).status, 2, '--files 讀不到＝退 2');
+  fs.writeFileSync(list, 'tools/a.js\n');
+  assert.equal(r.cli('--route', '--kit', r.kit, '--base', base, '--files', list).status, 1, '證明不了＝退 1');
+  for (const argv of [['--route'], ['--route', '--files', list, '--expect', '-1'], ['--route', '--files', list, '--version', 'abc'], ['--check', '--base', base]]) {
+    const bad = r.cli(...argv);
+    assert.equal(bad.status, 2, `${argv.join(' ')}：${bad.stdout}`);
+  }
+});
+
 test('名單對得上：指紋清單、Codex 接線範本、工具自己的路徑；SHARED_PATHS 那一行的寫法讀得回來（--sync 從套件舊版讀它）', () => {
   assert.deepEqual(lock.FINGERPRINT_SHARED, ['tools/forbidden-tools.js', 'tools/package.json', 'tools/settings-data.js']);
   const src = fs.readFileSync(path.join(ROOT, 'tools', 'guard-copy.js'), 'utf8');
@@ -799,7 +898,7 @@ test('指令入口：--check 綠 0 紅 1 壞 2；--sync 過 0、擋下 1、環�
     [['--write', '--apply'], /--write 不收 --apply/u],
     [['--touch', '--kit', r.kit], /--touch 不收 --kit/u],
     [['--check', 'tools/a.js'], /只有 --touch 收路徑/u],
-    [[], /要給 --check、--write、--sync、--touch 其中一個/u],
+    [[], /要給 --check、--write、--sync、--touch、--route 其中一個/u],
   ]) {
     p = r.cli(...args);
     assert.equal(p.status, 2, `${args.join(' ')}：${p.stdout}`);
