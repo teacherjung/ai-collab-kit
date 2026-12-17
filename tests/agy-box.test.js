@@ -10,7 +10,8 @@
 //   ⑨正式啟動端（假的 agy）：工作目錄是隔離樹、單次設定只准讀隔離樹與提示檔且明列拒絕箱內 home、提示附上 diff 與檔案清單、
 //     登入複本最後才放進箱、跑完箱子刪掉、提示裡的宿主掃描樹路徑換成隔離樹（拿掉 /private 的寫法也換）、輸出的箱內路徑改成
 //     相對路徑（標點前多出的反斜線也認得）；版本不符、預檢不過、登入檔不在、登入檔或它所在的哪一層資料夾是符號連結、樹裡有指出樹外的符號連結、暫存區或掃描樹的路徑本身含反斜線＝不啟動；登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束、
-//     改寫之後還原跳脫仍看得到箱子或宿主掃描樹的路徑、掃描後箱內登入或它所在的哪一層資料夾被換成符號連結＝不寫結果。
+//     改寫之後還原跳脫仍看得到箱子或宿主掃描樹的路徑、掃描後箱內登入或它所在的哪一層資料夾被換成符號連結＝不寫結果；
+//     共用子程序的實際接線：execution.json 記下共用預設期限（一小時、十秒）、同一份紀錄已在就不再起第二個程序。
 // ⚠️ 守不到的：agy 自己的權限引擎在執行期是否照單次設定擋、模型會不會照提示只讀樹、網路搜尋（關不掉）——
 //    這些是實測與已登記的限制，記在 settings.json reviewers 的 Antigravity 列 verified／promptOnly，不是考題。
 //    假憑證一律在執行期拼出來：原始碼裡不放憑證形狀的字面字串。
@@ -21,7 +22,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { gitEnv } = require('../tools/git-env.js');
 const rl = require('../tools/review-launch.js');
 
@@ -483,6 +484,19 @@ test('⑨正式啟動端：工作目錄、單次設定、提示材料、登入�
   assert.ok(!seen.out.includes(ctx.boxDir));
 });
 
+// 原本在 Grok 大題的「合成 stderr 不進成功結果或失敗訊息」（2026-12-17 隨 Grok 退役拆掉）：Antigravity 這一邊也守同一件事。
+test('⑨agy 的 stderr 不進公開結果：成功時結果只取 stdout，失敗時訊息也不帶 stderr 原文', async () => {
+  const secret = 'SYNTHETIC-STDERR-ONLY-VALID-KEY-111';
+  const hint = '檢查 tools/review-launch.js 的 runAgyExec：stderr 只拿來判失敗種類，不寫進結果或訊息；重跑 node --test tests/agy-box.test.js';
+  const ok = await runBox({ agy: () => ({ status: 0, stdout: '🔍 掃描結果\n- 零發現\n', stderr: `${secret}\n` }) });
+  assert.deepEqual(ok.result, { code: 0, lines: [] }, hint);
+  assert.equal(ok.seen.out, '🔍 掃描結果\n- 零發現\n', hint);
+  const bad = await runBox({ agy: () => ({ status: 1, stdout: '', stderr: `${secret}\n`, diagnostic: { trigger: 'child_exit', childExitCode: 1 } }) });
+  assert.equal(bad.result.code, 2, hint);
+  assert.equal(bad.seen.out, null, hint);
+  assert.equal(bad.result.lines.join('\n').includes(secret), false, hint);
+});
+
 test('⑨不啟動的幾種情況：版本不符、預檢不過、登入檔不在、樹裡有指出樹外的符號連結；登入複本都還沒放進箱、箱子都刪掉', async () => {
   const cases = {
     '版本不符': [{ version: '1.5.30' }, /版本 1\.5\.30 跟設定登記、量過的 1\.5\.29 不同/u],
@@ -577,7 +591,7 @@ test('⑨只用凍結副本：沒給執行檔時找 --agy-version 那一版的�
   assert.deepEqual(fs.readdirSync(work).filter((n) => n.startsWith('ack-agy-box-')), [], '箱子要刪掉');
 });
 
-test('⑨隔離箱共用的失敗診斷：agy 退非零時「執行觀測」只投影白名單、不帶回覆與請求內容；共用子程序兩個預設期限的常數值（實際接線的期限斷言還在 Grok 大題；#161 掃描第 2 條）', async () => {
+test('⑨隔離箱共用的失敗診斷：agy 退非零時「執行觀測」只投影白名單、不帶回覆與請求內容；共用子程序兩個預設期限的常數值（實際接線的期限斷言在下一題；#161 掃描第 2 條）', async () => {
   const secret = 'SYNTHETIC-AGY-DIAGNOSTIC-CONTENT';
   const diagnostic = { trigger: 'deadline', vetoTrigger: 'cancelled', childExitCode: 0, childSignalled: false, groupState: 'unknown', pipesClosed: true, cleanupFailed: true, elapsedMs: 123,
     stdout: secret, stderr: secret, url: `https://example.invalid/${secret}`, headers: { authorization: secret }, path: `/synthetic/${secret}`, error: new Error(secret) };
@@ -597,6 +611,52 @@ test('⑨隔離箱共用的失敗診斷：agy 退非零時「執行觀測」只�
   assert.equal(JSON.stringify(bad.result).includes(secret), false);
   assert.equal(rl.BOX_WALL_MS, 60 * 60 * 1000, '共用子程序整場上限一小時');
   assert.equal(rl.BOX_CLEANUP_MS, 10000, '共用子程序收尾寬限十秒');
+});
+
+test('⑨隔離箱共用子程序的實際接線：execution.json 記下的期限是共用預設（整場一小時、收尾十秒），子程序起來之前就寫好；同一份紀錄已經在就不再起第二個程序（原在 Grok 大題，2026-12-17 Grok 退役時搬來；#161 r2）', async () => {
+  const r = repo();
+  const work = tmp('agy-box-wiring-');
+  const loginHome = path.join(work, 'login');
+  fs.mkdirSync(path.join(loginHome, '.gemini', 'antigravity-cli'), { recursive: true });
+  fs.writeFileSync(path.join(loginHome, rl.AGY_TOKEN_REL), FAKE.file, { mode: 0o600 });
+  const tmpRoot = path.join(work, 'boxes');
+  fs.mkdirSync(tmpRoot);
+  const scanDir = path.join(work, 'scan');
+  fs.mkdirSync(scanDir);
+  fs.writeFileSync(path.join(scanDir, 'scan.json'), JSON.stringify({ root: r.dir, base: r.base, head: r.head }));
+  const promptFile = path.join(scanDir, 'prompt.md');
+  fs.writeFileSync(promptFile, '請掃描\n');
+  const agyBin = path.join(work, 'agy');
+  fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+  const sandboxExec = '/synthetic-agy-sandbox-not-executable';
+  const args = (out) => ['--mode', 'scan', '--cwd', r.dir, '--model', 'gemini-4-neon-xhigh', '--reasoning-effort', 'xhigh', '--prompt-file', promptFile, '--out', out, '--agy-version', '1.5.29'];
+  const deps = { loginHome, tmpRoot, agyBin, sandboxExec, probeFn: () => ({ ok: true }), versionFn: () => '1.5.29' };
+  const hint = '檢查 tools/review-launch.js 的 runAgyExec 怎麼把 onStart 接到 runBoxChild，重跑 node --test tests/agy-box.test.js';
+  let limits = null;
+  const outFile = path.join(scanDir, 'output.log');
+  const first = await rl.runAgyExec(args(outFile), { ...deps, spawnChild: (cmd, argv, opts) => {
+    assert.equal(cmd, sandboxExec, hint);
+    limits = JSON.parse(fs.readFileSync(path.join(scanDir, 'execution.json'), 'utf8'));
+    return spawn(process.execPath, ['-e', 'process.stdout.write("🔍 掃描結果\\n- 零發現\\n")'], { cwd: opts.cwd, env: gitEnv(), detached: opts.detached, stdio: ['ignore', 'pipe', 'pipe'] });
+  } });
+  assert.equal(first.code, 0, `${first.lines.join('\n')}；${hint}`);
+  assert.ok(limits, `子程序起來之前 execution.json 就要在；${hint}`);
+  assert.equal(limits.wallMs, 3600000, `整場上限照共用預設一小時；${hint}`);
+  assert.equal(limits.cleanupMs, 10000, `收尾寬限照共用預設十秒；${hint}`);
+  assert.equal(limits.deadline - limits.startedAt, limits.wallMs, hint);
+  assert.equal(limits.model, 'gemini-4-neon-xhigh', hint);
+  assert.equal(limits.effort, 'xhigh', hint);
+  assert.match(fs.readFileSync(outFile, 'utf8'), /^🔍 掃描結果/u, hint);
+  const before = fs.readFileSync(path.join(scanDir, 'execution.json'));
+  const retryOut = path.join(scanDir, 'retry.log');
+  // 回呼裡丟的錯會被 runBoxChild 吞成「啟動失敗」、照樣退 2，所以在回呼外面數有沒有走到起程序那一步（#162 r1 R1）
+  let retrySpawns = 0;
+  const again = await rl.runAgyExec(args(retryOut), { ...deps, spawnChild: () => { retrySpawns += 1; throw new Error(`已有發射紀錄不可再起程序；${hint}`); } });
+  assert.equal(retrySpawns, 0, `已有發射紀錄就不能走到起程序那一步；${hint}`);
+  assert.equal(again.code, 2, hint);
+  assert.equal(fs.existsSync(retryOut), false, hint);
+  assert.deepEqual(fs.readFileSync(path.join(scanDir, 'execution.json')), before, hint);
+  assert.deepEqual(fs.readdirSync(tmpRoot), [], `兩次都要收箱；${hint}`);
 });
 
 test('⑨跑完不寫結果的幾種情況：登入真值或憑證形狀出現在輸出、樹被改、agy 自動拒絕而整輪結束、退非零、沒有輸出', async () => {

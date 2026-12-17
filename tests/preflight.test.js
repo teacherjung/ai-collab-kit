@@ -2,8 +2,8 @@
 //   ①參數解析：不給編號＝開工前模式（待裁、待辦、下游落後、AI 座位 4 項）；給編號＝送審前模式（加跑舊文字掃描與風險分級共 6 項）；
 //     支援 --base、--skip-downstream、--skip-seats；不認得的旗標或多給位置參數＝退 2；
 //   ②總退出碼：全部子項目退 0 才退 0；任一子項目退非 0（或拋錯）時總退出碼為 2，但後續子項目仍照常跑完印出；
-//   ③AI 座位體檢（checkSeats）：從 reviewers 與 scanner 收集座位、辨識一般指令與 --grok-exec 沙盒指令；
-//     只驗執行檔與 Grok 盒外 auth.json 一般檔案存在（連結檔不算），絕不讀取或輸出 auth.json 裡的私密內容；
+//   ③AI 座位體檢（checkSeats）：從 reviewers 與 scanner 收集座位、辨識一般指令與 --agy-exec 隔離箱指令（各列自己的掃描指令也收）；
+//     隔離箱只驗執行檔與專用登入一般檔案存在（連結檔不算），絕不讀取或輸出登入內容；走 2026-12-17 拆掉的 --grok-exec 不算就緒；
 //   ④真的跑一遍指令（空白設定的複本）：設定未填時退 2；
 //   ⑤真 CLI 長輸出經管線與普通檔案 fd 逐位元組一致（避免超過 64 KiB 管線緩衝未排空即截斷尾段），且 EPIPE 退 2；
 //   ⑥C1 開啟支數提醒（checkOpenChanges）與它在總表裡的接線。
@@ -32,13 +32,13 @@ test('① parseArgs 與 extractCommandSpec：合法參數與壞參數分類', as
     assert.ok(parseArgs(bad).error, `應拒收壞參數：${bad.join(' ')}`);
     assert.equal((await run(bad)).code, 2);
   }
-  assert.deepEqual(extractCommandSpec('codex exec --cd {reviewTree}'), { bin: 'codex', usesGrokExec: false });
-  assert.deepEqual(extractCommandSpec('cd {reviewTree} && claude -p --model {model}'), { bin: 'claude', usesGrokExec: false });
-  assert.deepEqual(extractCommandSpec('cd {scanTree} && GEMINI_EFFORT={effort} gemini -p -m {model}'), { bin: 'gemini', usesGrokExec: false });
-  assert.deepEqual(extractCommandSpec('/custom/dir/gemini -p'), { bin: '/custom/dir/gemini', usesGrokExec: false });
-  assert.deepEqual(extractCommandSpec('cd {reviewTree}'), { bin: null, usesGrokExec: false });
-  assert.deepEqual(extractCommandSpec('node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree}'), { bin: 'grok', usesGrokExec: true });
-  assert.deepEqual(extractCommandSpec('未設定'), { bin: null, usesGrokExec: false });
+  assert.deepEqual(extractCommandSpec('codex exec --cd {reviewTree}'), { bin: 'codex' });
+  assert.deepEqual(extractCommandSpec('cd {reviewTree} && claude -p --model {model}'), { bin: 'claude' });
+  assert.deepEqual(extractCommandSpec('cd {scanTree} && GEMINI_EFFORT={effort} gemini -p -m {model}'), { bin: 'gemini' });
+  assert.deepEqual(extractCommandSpec('/custom/dir/gemini -p'), { bin: '/custom/dir/gemini' });
+  assert.deepEqual(extractCommandSpec('cd {reviewTree}'), { bin: null });
+  assert.deepEqual(extractCommandSpec('node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree}'), { bin: null, retiredExec: '--grok-exec' });
+  assert.deepEqual(extractCommandSpec('未設定'), { bin: null });
 });
 
 test('② 開工前模式（4 項）與送審前模式（6 項）：串接各子工具，任一項非 0 時總退出碼為 2 但其餘照跑', async () => {
@@ -98,12 +98,13 @@ test('② 開工前模式（4 項）與送審前模式（6 項）：串接各子
   assert.deepEqual(called, ['pending-null', 'backlog:', 'downstream']);
 });
 
-test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、同人雙角色命令聯集，且盒外憑證只 lstatSync 絕不讀取或輸出內容', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-test-'));
+test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、同人雙角色命令聯集；這一列自己的掃描指令走隔離執行器時也查專用登入；走已拆掉的 --grok-exec 不算就緒', () => {
+  const { agyPinnedBin } = require('../tools/review-launch.js');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-test-')));
   try {
     const binDir = path.join(tmp, 'bin');
     fs.mkdirSync(binDir);
-    for (const name of ['claude', 'codex', 'gemini', 'grok']) {
+    for (const name of ['claude', 'codex', 'gemini']) {
       const p = path.join(binDir, name);
       fs.writeFileSync(p, '#!/bin/sh\n', { mode: 0o755 });
     }
@@ -111,7 +112,8 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
     assert.equal(defaultWhich('no-such-cli', { env: { PATH: binDir }, homedir: tmp }), null);
     assert.equal(defaultWhich(path.join(tmp, 'no-such-dir', 'gemini'), { env: { PATH: binDir }, homedir: tmp }), null, '帶明確路徑時只查該路徑，不拿 PATH 同名檔冒充');
 
-    // 後備目錄搜尋：以 fsImpl 替身完全隔離本機真實安裝，驗四個後備目錄於 PATH 缺項時皆可命中且維持既有優先順序
+    // 後備目錄搜尋：以 fsImpl 替身完全隔離本機真實安裝，驗三個後備目錄於 PATH 缺項時皆可命中且維持既有優先順序
+    // （原本的第四個 ~/.grok/bin 隨 Grok 座位 2026-12-17 退役拿掉）
     const makeFakeFs = (presentPaths) => {
       const present = new Set(presentPaths);
       return {
@@ -129,57 +131,33 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
       '/opt/homebrew/bin',
       '/usr/local/bin',
       path.join(tmp, '.local', 'bin'),
-      path.join(tmp, '.grok', 'bin'),
     ];
     for (const fallbackDir of fallbackDirs) {
-      const targetBin = path.join(fallbackDir, 'grok');
+      const targetBin = path.join(fallbackDir, 'some-cli');
       assert.equal(
-        defaultWhich('grok', { env: { PATH: '' }, homedir: tmp, fsImpl: makeFakeFs([targetBin]) }),
+        defaultWhich('some-cli', { env: { PATH: '' }, homedir: tmp, fsImpl: makeFakeFs([targetBin]) }),
         targetBin,
         `PATH 缺項且僅 ${fallbackDir} 有候選時須命中該後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js`,
       );
     }
-    const usrLocalGrok = path.join('/usr/local/bin', 'grok');
-    const homeGrok = path.join(tmp, '.grok', 'bin', 'grok');
-    const pathGrok = path.join(binDir, 'grok');
     assert.equal(
-      defaultWhich('grok', { env: { PATH: '' }, homedir: tmp, fsImpl: makeFakeFs([usrLocalGrok, homeGrok]) }),
-      usrLocalGrok,
-      '較早後備目錄（/usr/local/bin）已有候選時應優先命中，不可被 ~/.grok/bin 蓋過；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js',
+      defaultWhich('some-cli', { env: { PATH: '' }, homedir: tmp, fsImpl: makeFakeFs([path.join(tmp, '.grok', 'bin', 'some-cli')]) }),
+      null,
+      '~/.grok/bin 不再是後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js',
+    );
+    const usrLocalCli = path.join('/usr/local/bin', 'some-cli');
+    const homeCli = path.join(tmp, '.local', 'bin', 'some-cli');
+    const pathCli = path.join(binDir, 'some-cli');
+    assert.equal(
+      defaultWhich('some-cli', { env: { PATH: '' }, homedir: tmp, fsImpl: makeFakeFs([usrLocalCli, homeCli]) }),
+      usrLocalCli,
+      '較早後備目錄（/usr/local/bin）已有候選時應優先命中，不可被 ~/.local/bin 蓋過；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js',
     );
     assert.equal(
-      defaultWhich('grok', { env: { PATH: binDir }, homedir: tmp, fsImpl: makeFakeFs([pathGrok, usrLocalGrok, homeGrok]) }),
-      pathGrok,
+      defaultWhich('some-cli', { env: { PATH: binDir }, homedir: tmp, fsImpl: makeFakeFs([pathCli, usrLocalCli, homeCli]) }),
+      pathCli,
       'env.PATH 內候選應優先於所有後備目錄；查 tools/preflight.js buildSearchDirs，重跑 node --test tests/preflight.test.js',
     );
-
-    const secretMarker = 'SUPER-SECRET-GROK-BEARER-DO-NOT-READ';
-    const grokDir = path.join(tmp, '.grok');
-    const grokBinDir = path.join(grokDir, 'bin');
-    fs.mkdirSync(grokBinDir, { recursive: true });
-    const grokFixedBin = path.join(grokBinDir, 'grok');
-    fs.writeFileSync(grokFixedBin, '#!/bin/sh\n', { mode: 0o755 });
-    const authFile = path.join(grokDir, 'auth.json');
-    fs.writeFileSync(authFile, JSON.stringify({ key: secretMarker }), { mode: 0o600 });
-
-    let lstatCalls = 0;
-    let readCalls = 0;
-    const denyRead = (target) => {
-      if (String(target) === authFile) readCalls += 1;
-      throw new Error(`禁止讀取憑證檔內容：${target}`);
-    };
-    const spyFs = {
-      ...fs,
-      lstatSync: (p, ...rest) => {
-        if (String(p) === authFile) lstatCalls += 1;
-        return fs.lstatSync(p, ...rest);
-      },
-      readFileSync: denyRead,
-      readFile: denyRead,
-      openSync: denyRead,
-      open: denyRead,
-      createReadStream: denyRead,
-    };
 
     const settings = {
       defaultDivision: { implementer: 'Gemini', reviewer: 'Codex' },
@@ -187,40 +165,14 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
         { participant: 'Claude', source: 'Claude Code', strongest: 'claude-opus-4-7', maxEffort: 'xhigh', command: 'claude -p' },
         { participant: 'Codex', source: 'Codex CLI', strongest: 'gpt-5.4', maxEffort: 'xhigh', command: 'codex exec' },
         { participant: 'Gemini', source: 'Gemini CLI', strongest: 'gemini-3.1-pro-preview', maxEffort: 'high', command: 'gemini -p' },
-        { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'node tools/review-launch.js --grok-exec --mode review' },
       ],
-      scanner: {
-        participant: 'Grok',
-        tool: 'Grok CLI',
-        source: 'Grok CLI',
-        strongest: 'grok-4.7',
-        maxEffort: 'xhigh',
-        command: 'node tools/review-launch.js --grok-exec --mode scan',
-      },
+      scanner: { participant: 'Gemini', tool: 'Gemini CLI', source: 'Gemini CLI', strongest: 'gemini-3.1-pro-preview', maxEffort: 'high', command: 'gemini -p --scan' },
     };
-
-    const okRes = checkSeats(settings, {
-      which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp, fsImpl: spyFs }),
-      authFile,
-      fsImpl: spyFs,
-    });
+    const okRes = checkSeats(settings, { which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp }), homedir: tmp });
     assert.equal(okRes.code, 0);
-    assert.equal(okRes.seats.length, 4);
-    assert.ok(okRes.seats.every((s) => s.ok), '各家 CLI 與 Grok auth.json 皆就緒');
-    assert.equal(okRes.seats.find((s) => s.participant === 'Grok').binPath, grokFixedBin, '--grok-exec 座位對應 ~/.grok/bin/grok 固定執行檔');
-    assert.ok(lstatCalls > 0, '有執行 lstatSync 檢查狀態');
-    assert.equal(readCalls, 0, '絕不呼叫任何檔案讀取 API 讀取 auth.json 內容');
-    assert.equal(okRes.lines.join('\n').includes(secretMarker), false, '絕不可讀取或印出 auth.json 內的憑證內容');
-
-    // --grok-exec 座位固定走 ~/.grok/bin/grok：即使 PATH 有同名 grok，固定執行檔缺席仍必須報未就緒（r2 Finding 1）
-    const missingFixedGrokBinRes = checkSeats(settings, {
-      which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp }),
-      authFile,
-      grokBin: path.join(tmp, 'missing-grok-home', '.grok', 'bin', 'grok'),
-    });
-    const missingFixedGrokSeat = missingFixedGrokBinRes.seats.find((s) => s.participant === 'Grok');
-    assert.equal(missingFixedGrokSeat.binPath, null, '~/.grok/bin/grok 不存在時不可被 PATH 同名 grok 假綠');
-    assert.equal(missingFixedGrokSeat.ok, false);
+    assert.equal(okRes.seats.length, 3);
+    assert.ok(okRes.seats.every((s) => s.ok), okRes.lines.join('\n'));
+    assert.ok(okRes.seats.every((s) => s.authReady === null), '一般指令不查登入檔');
 
     // 指定了不存在的絕對路徑時，即使 PATH 有同名 gemini 也必須報未就緒（Finding 2）
     const badPathRes = checkSeats({
@@ -231,100 +183,105 @@ test('③ checkSeats 與 defaultWhich：AI 座位體檢、保留明確路徑、�
       scanner: { tool: '無' },
     }, {
       which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp }),
-      authFile,
+      homedir: tmp,
     });
     assert.equal(badPathRes.seats[0].ok, false, '明確路徑不存在時不可因 PATH 同名執行檔而報就緒');
 
-    // 同一參與者複審用一般指令（grok -p）、掃描用 --grok-exec 時，仍必須檢查盒外憑證檔（Finding 3）
+    // 同一參與者複審用一般指令、掃描走隔離執行器（--agy-exec）時，仍必須查隔離箱的專用登入（Finding 3；原本用 --grok-exec 考，2026-12-17 改用還在用的 --agy-exec）
+    const agyScan = 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3';
+    const pinned = agyPinnedBin('1.2.3', tmp);
+    fs.mkdirSync(path.dirname(pinned), { recursive: true });
+    fs.writeFileSync(pinned, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
     const splitRoleRes = checkSeats({
-      defaultDivision: { implementer: 'Gemini', reviewer: 'Grok' },
+      defaultDivision: { implementer: 'Gemini', reviewer: 'Delta' },
       reviewers: [
-        { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'grok -p' },
+        { participant: 'Delta', source: 'Delta CLI', strongest: 'm', maxEffort: 'xhigh', command: 'claude -p' },
       ],
-      scanner: {
-        participant: 'Grok',
-        tool: 'Grok CLI',
-        source: 'Grok CLI',
-        strongest: 'grok-4.7',
-        maxEffort: 'xhigh',
-        command: 'node tools/review-launch.js --grok-exec --mode scan',
-      },
+      scanner: { participant: 'Delta', tool: 'Delta CLI', source: 'Delta CLI', strongest: 'm', maxEffort: 'xhigh', command: agyScan },
     }, {
       which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp }),
-      authFile: path.join(tmp, 'missing-auth.json'),
+      homedir: tmp,
     });
-    assert.equal(splitRoleRes.seats[0].usesGrokExec, true, '同名座位其中一角走 --grok-exec 時必須驗憑證檔');
-    assert.equal(splitRoleRes.seats[0].authReady, false);
-    assert.equal(splitRoleRes.seats[0].ok, false);
+    assert.equal(splitRoleRes.seats[0].authReady, false, '同名座位其中一角走隔離執行器時必須查專用登入');
+    assert.equal(splitRoleRes.seats[0].ok, false, splitRoleRes.lines.join('\n'));
 
-    // 掃描指令寫在這一列自己的 scanCommand、預設掃描者是別人或停掃時，也要驗盒外憑證檔（理財 FIN-063：只看各列的複審指令會漏掉這一份）
+    // 掃描指令寫在這一列自己的 scanCommand、預設掃描者是別人或停掃時，也要查專用登入（理財 FIN-063：只看各列的複審指令會漏掉這一份）
     for (const scanner of [{ participant: 'Claude', tool: 'Claude CLI', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'claude -p' }, { tool: '無' }]) {
       const ownScanRes = checkSeats({
-        defaultDivision: { implementer: 'Gemini', reviewer: 'Grok' },
+        defaultDivision: { implementer: 'Gemini', reviewer: 'Delta' },
         reviewers: [
-          { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'grok -p', scanCommand: 'node tools/review-launch.js --grok-exec --mode scan' },
+          { participant: 'Delta', source: 'Delta CLI', strongest: 'm', maxEffort: 'xhigh', command: 'claude -p', scanCommand: agyScan },
         ],
         scanner,
       }, {
         which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp }),
         homedir: tmp,
-        authFile: path.join(tmp, 'missing-auth.json'),
       });
-      const ownScanSeat = ownScanRes.seats.find((s) => s.participant === 'Grok');
-      assert.equal(ownScanSeat.usesGrokExec, true, `這一列自己的掃描指令走 --grok-exec 時必須驗憑證檔（掃描者：${scanner.participant || '停掃'}）`);
-      assert.equal(ownScanSeat.authReady, false);
+      const ownScanSeat = ownScanRes.seats.find((s) => s.participant === 'Delta');
+      assert.equal(ownScanSeat.authReady, false, `這一列自己的掃描指令走隔離執行器時必須查專用登入（掃描者：${scanner.participant || '停掃'}）`);
       assert.equal(ownScanSeat.ok, false);
     }
 
-    // 符號連結的 auth.json 不算一般檔案
-    const linkAuth = path.join(tmp, 'link-auth.json');
-    fs.symlinkSync(authFile, linkAuth);
-    const linkRes = checkSeats(settings, {
-      which: (b) => defaultWhich(b, { env: { PATH: binDir }, homedir: tmp }),
-      authFile: linkAuth,
-    });
-    const grokSeat = linkRes.seats.find((s) => s.participant === 'Grok');
-    assert.equal(grokSeat.authReady, false);
-    assert.equal(grokSeat.ok, false);
+    // 走已拆掉的 --grok-exec：開頭的 node 找得到也不算就緒，訊息講明是退役的執行器（2026-12-17 Grok 退役）；別的參與者照抄這條指令也一樣
+    const nodeDir = path.dirname(process.execPath);
+    const seatWhich = (b) => defaultWhich(b, { env: { PATH: `${binDir}${path.delimiter}${nodeDir}` }, homedir: tmp });
+    for (const where of ['command', 'scanCommand']) {
+      const row = { participant: 'Delta', source: 'delta CLI', strongest: 'delta-1', maxEffort: 'high', command: 'claude -p' };
+      row[where] = 'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree}';
+      const retiredRes = checkSeats({ reviewers: [row], scanner: { tool: '無' } }, { which: seatWhich, homedir: tmp });
+      const retiredSeat = retiredRes.seats.find((s) => s.participant === 'Delta');
+      assert.equal(retiredSeat.ok, false, `${where}：${retiredRes.lines.join('\n')}`);
+      assert.match(retiredRes.lines.join('\n'), /Delta[^\n]*啟動指令走已拆掉的 --grok-exec（Grok 座位 2026-12-16 起退役），這個座位起不來/u, where);
+    }
+    // Grok 座位本身退役：指令寫的是找得到的一般 CLI 也不算就緒，識別值大小寫不同照樣認（#162 掃描第 2 條：不靠設定剛好拿掉那一列）
+    for (const id of ['Grok', 'grok']) {
+      const grokRes = checkSeats({ reviewers: [{ participant: id, source: 'xAI CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'claude -p' }], scanner: { tool: '無' } }, { which: seatWhich, homedir: tmp });
+      const grokSeat = grokRes.seats.find((s) => s.participant === id);
+      assert.equal(grokSeat.ok, false, `${id}：${grokRes.lines.join('\n')}`);
+      assert.match(grokRes.lines.join('\n'), /Grok 座位 2026-12-16 起退役，送審產生器指名它複審或掃描都會被拒，這個座位起不來/u, id);
+    }
+    // 對照：同一列換成別的識別值就照一般座位查（claude 在假 PATH 裡找得到）
+    const ctrl = checkSeats({ reviewers: [{ participant: 'Delta', source: 'delta CLI', strongest: 'delta-1', maxEffort: 'high', command: 'claude -p' }], scanner: { tool: '無' } }, { which: seatWhich, homedir: tmp });
+    assert.equal(ctrl.seats.find((s) => s.participant === 'Delta').ok, true, ctrl.lines.join('\n'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
 test('③-2 collectSeats：各列自己的 scanCommand 也收進體檢（理財 FIN-063），跟預設掃描者那一份同指令時不重複收；識別值帶頭尾空白或大小寫不同照樣是同一個座位', () => {
-  const grokScan = 'node tools/review-launch.js --grok-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile}';
-  const grok = { participant: 'Grok', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: 'node {reviewTree}/scripts/grok-review.js --model {model} --effort {effort}', scanCommand: grokScan };
+  const deltaScan = 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3';
+  const delta = { participant: 'Delta', source: 'Delta CLI', strongest: 'm-strong', maxEffort: 'xhigh', command: 'node {reviewTree}/scripts/delta-review.js --model {model} --effort {effort}', scanCommand: deltaScan };
   const claude = { participant: 'Claude', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'cd {reviewTree} && claude -p x --model {model} --effort {effort}' };
   const claudeScanner = { participant: 'Claude', tool: 'Claude CLI', source: 'Claude CLI', strongest: 'opus', maxEffort: 'max', command: 'cd {scanTree} && claude -p x --model {model} --effort {effort}' };
-  const grokScanner = { participant: 'Grok', tool: 'Grok CLI', source: 'Grok CLI', strongest: 'grok-4.7', maxEffort: 'xhigh', command: grokScan };
-  const commandsOf = (scanner, who = 'Grok') => collectSeats({ reviewers: [grok, claude], scanner }).get(who).commands;
+  const deltaScanner = { participant: 'Delta', tool: 'Delta CLI', source: 'Delta CLI', strongest: 'm-strong', maxEffort: 'xhigh', command: deltaScan };
+  const commandsOf = (scanner, who = 'Delta') => collectSeats({ reviewers: [delta, claude], scanner }).get(who).commands;
   // 預設掃描者是別人、或停掃：這一列自己的掃描指令照樣收進來
   for (const scanner of [claudeScanner, { tool: '無' }]) {
-    assert.deepEqual(commandsOf(scanner), [grok.command, grokScan], `掃描者：${scanner.participant || '停掃'}`);
+    assert.deepEqual(commandsOf(scanner), [delta.command, deltaScan], `掃描者：${scanner.participant || '停掃'}`);
   }
   // 沒填 scanCommand 的列只有複審那一份；它同時是預設掃描者時，scanner 那一份也收
   assert.deepEqual(commandsOf({ tool: '無' }, 'Claude'), [claude.command]);
   assert.deepEqual(commandsOf(claudeScanner, 'Claude'), [claude.command, claudeScanner.command]);
   // 預設掃描者就是這一列、兩份同指令（模型、推理、來源字串不同也一樣）：指令不重複收
-  for (const scanner of [grokScanner, { ...grokScanner, strongest: 'grok-4.8' }, { ...grokScanner, maxEffort: 'high' }, { ...grokScanner, source: 'Grok CLI｜typo' }]) {
-    assert.deepEqual(commandsOf(scanner), [grok.command, grokScan]);
+  for (const scanner of [deltaScanner, { ...deltaScanner, strongest: 'm-stronger' }, { ...deltaScanner, maxEffort: 'high' }, { ...deltaScanner, source: 'Delta CLI｜typo' }]) {
+    assert.deepEqual(commandsOf(scanner), [delta.command, deltaScan]);
   }
   // scanner 那一份的指令不一樣：兩份都收
-  assert.deepEqual(commandsOf({ ...grokScanner, command: 'other-scan --model {model}' }), [grok.command, grokScan, 'other-scan --model {model}']);
+  assert.deepEqual(commandsOf({ ...deltaScanner, command: 'other-scan --model {model}' }), [delta.command, deltaScan, 'other-scan --model {model}']);
   // 識別值帶頭尾空白或大小寫不同：掃描解析器認得是同一位，座位也只有一個、key 是登記的識別值（套件 #149 掃描第 2 條）
-  const participants = [{ id: 'Grok' }, { id: 'Claude' }];
+  const participants = [{ id: 'Delta' }, { id: 'Claude' }];
   for (const [label, reviewers, scanner, withParticipants] of [
-    ['預設掃描者帶頭尾空白', [grok, claude], { ...grokScanner, participant: ' Grok ' }, true],
-    ['預設掃描者大小寫不同', [grok, claude], { ...grokScanner, participant: 'grok' }, true],
-    ['那一列帶頭尾空白', [{ ...grok, participant: ' Grok ' }, claude], grokScanner, true],
+    ['預設掃描者帶頭尾空白', [delta, claude], { ...deltaScanner, participant: ' Delta ' }, true],
+    ['預設掃描者大小寫不同', [delta, claude], { ...deltaScanner, participant: 'delta' }, true],
+    ['那一列帶頭尾空白', [{ ...delta, participant: ' Delta ' }, claude], deltaScanner, true],
     // 設定裡沒有參與者名單（認不得任何識別值）：退回去頭尾空白之後比
-    ['沒有參與者名單、預設掃描者帶頭尾空白', [grok, claude], { ...grokScanner, participant: ' Grok ' }, false],
+    ['沒有參與者名單、預設掃描者帶頭尾空白', [delta, claude], { ...deltaScanner, participant: ' Delta ' }, false],
   ]) {
     const seats = collectSeats(withParticipants ? { participants, reviewers, scanner } : { reviewers, scanner });
-    assert.deepEqual([...seats.keys()], ['Grok', 'Claude'], label);
-    assert.equal(seats.get('Grok').participant, 'Grok', label);
-    assert.deepEqual(seats.get('Grok').roles, ['複審候選', '掃描候選', '掃描者'], label);
-    assert.deepEqual(seats.get('Grok').commands, [grok.command, grokScan], `${label}：兩份掃描指令相同，不重複收`);
+    assert.deepEqual([...seats.keys()], ['Delta', 'Claude'], label);
+    assert.equal(seats.get('Delta').participant, 'Delta', label);
+    assert.deepEqual(seats.get('Delta').roles, ['複審候選', '掃描候選', '掃描者'], label);
+    assert.deepEqual(seats.get('Delta').commands, [delta.command, deltaScan], `${label}：兩份掃描指令相同，不重複收`);
   }
 });
 
@@ -487,11 +444,11 @@ test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只�
   const { agyPinnedBin, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
   assert.deepEqual(
     extractCommandSpec('node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --out {outFile}'),
-    { bin: 'agy', usesGrokExec: false, usesAgyExec: true },
+    { bin: 'agy', usesAgyExec: true },
   );
   assert.deepEqual(
     extractCommandSpec('node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --out {outFile} --agy-version 1.2.3'),
-    { bin: 'agy', usesGrokExec: false, usesAgyExec: true, agyVersion: '1.2.3' },
+    { bin: 'agy', usesAgyExec: true, agyVersion: '1.2.3' },
     '帶 --agy-version 的要取出版本：體檢查的是那一版的凍結副本',
   );
   {
@@ -578,7 +535,7 @@ test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只�
     assert.match(viaLink.lines.join('\n'), /Delta[^\n]*箱子專用登入所在的資料夾不是一般資料夾/u);
     fs.unlinkSync(loginHome);
     fs.renameSync(`${loginHome}.real`, loginHome);
-    // 「不讀內容」要有考題撐著（理財 #766 r1 R3，比照同檔題名關鍵字「盒外憑證只 lstatSync」那題）：種本題專屬的假值，盯住讀檔 API 與標準輸出、標準錯誤。
+    // 「不讀內容」要有考題撐著（理財 #766 r1 R3；原本比照的 Grok 盒外憑證那題 2026-12-17 隨 Grok 退役拆掉，現在守「不讀內容」的就是這一題）：種本題專屬的假值，盯住讀檔 API 與標準輸出、標準錯誤。
     // 本題盯的讀檔 API＝readFileSync、readFile、openSync、open、createReadStream、copyFileSync，而且只盯經 fsImpl 的呼叫；
     // 誠實劃界：不經 fsImpl、直接用模組 fs 讀了又不印出也不放進回傳文字的寫法，本題抓不到。
     const loginMarker = 'AGY-PREFLIGHT-LOGIN-MARKER-DO-NOT-READ';

@@ -30,7 +30,7 @@ function filledArgv() {
   return reviewLaunch.splitCommandArgs(reviewLaunch.substitute(row.scanCommand, tokens, '考題用的掃描指令').text, '考題用的掃描指令');
 }
 
-test('Antigravity 是預設掃描者：登記、來源字串、產生器解析；Grok 仍可指名', SKIP, () => {
+test('Antigravity 是預設掃描者：登記、來源字串、產生器解析；Grok 已退役、指名就拒', SKIP, () => {
   assert.ok(row, 'settings.json 的 reviewers 缺 Antigravity 列');
   const who = settings.participants.find((p) => p.id === 'Antigravity');
   assert.ok(who && who.account === 'teacherjung', 'participants 要登記 Antigravity 與貼文帳號');
@@ -50,9 +50,8 @@ test('Antigravity 是預設掃描者：登記、來源字串、產生器解析�
   }
   // 掃描指令在那一列的 scanCommand 與 scanner.command 各一份：這裡直接比對、不經設定檢查（設定檢查那條規則哪天沒接上，這一句照樣紅）
   assert.equal(row.scanCommand, scanCommand, 'Antigravity 列的 scanCommand 要跟 scanner.command 逐字相同（改 --agy-version 時兩處一起改）');
-  const grok = reviewLaunch.resolveScannerSpec(settings, 'Grok', usable);
-  assert.equal(grok.origin, 'reviewers');
-  assert.match(grok.command, /--grok-exec --mode scan /u, '--scanner Grok 照舊走 Grok 的隔離掃描入口');
+  // Grok 座位 2026-12-16 起退役、2026-12-17 拆掉 reviewers 那一列（停損線配套②）：--scanner Grok 要明確被拒
+  assert.throws(() => reviewLaunch.resolveScannerSpec(settings, 'Grok', usable), /--scanner 給的「Grok」是已退役的 Grok 座位/u);
 });
 
 test('Antigravity 掃描指令：經 --agy-exec 隔離箱起；填好、拆好之後執行器的參數解析收得下', SKIP, () => {

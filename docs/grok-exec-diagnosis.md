@@ -1,5 +1,7 @@
 # Grok 隔離執行環境失敗調查與修正計畫 (2026-10-25 正式送審前快照，真探針 HEAD 3378941 之後)
 
+> 2026-12-17：Grok 座位退役（擁有者 2026-12-16「不要Grok這個座位了」），這份講的 `--grok-exec`、`runGrokExec`、`parseGrokStrictNDJSON`、`startGrokRelay` 都隨套件 #162 拆掉；這份留作歷史。最後一節講的共用子程序收尾（`runBoxChild`）還在用。
+
 ## 2026-10-29 R6：response 完成不等於整場完成
 
 - [獨立 Codex r4](https://github.com/teacherjung/ai-collab-kit/pull/128#issuecomment-6492169378)在 `6c05a2d` 重現合法多段完成回覆及壓縮交錯誤拒；[原題](https://github.com/teacherjung/personal-finance-webapp/pull/747#issuecomment-6492654279)與[Sol 技術裁示](https://github.com/teacherjung/personal-finance-webapp/pull/747#issuecomment-6492889215)限定本支修共享解析器及直接回歸，其他待辦不順修。
