@@ -703,9 +703,10 @@ function a5Text(text) {
   const from = where.indexOf(A5_MARK);
   return from < 0 ? null : where.slice(from);
 }
-const A5_EDGE = /^[()[\]{}<>"'`,;:!?.]+|[()[\]{}<>"'`,;:!?.]+$/gu;
+const A5_EDGE_CHARS = '()[\\]{}<>"\'`,;:!?.';
+const A5_EDGE = new RegExp(`^[${A5_EDGE_CHARS}]+|[${A5_EDGE_CHARS}]+$`, 'gu');
 /**
- * 設定 A5 那一列「改到禁區清單」之後那一段裡的每一串半形可見字元（連同去掉頭尾半形標點的那一份）；只拿來配萬用字元與判「有沒有寫出路徑」。
+ * 設定 A5 那一列「改到禁區清單」之後那一段裡的每一串半形可見字元（連同去掉頭尾半形標點的那一份）；只拿來判「有沒有寫出路徑」。
  * 判不出＝null：設定讀不懂、那一列沒寫、或寫了卻沒有一串含 / . *（沒寫出任何路徑；#168 掃描 3）。
  */
 function a5Named(text) {
@@ -716,6 +717,28 @@ function a5Named(text) {
     for (const n of [run, run.replace(A5_EDGE, '')]) if (n && !named.includes(n)) named.push(n);
   }
   return named.some((n) => /[/.*]/u.test(n)) ? named : null;
+}
+/**
+ * A5 那一段帶 * 的寫法（Fable 2026-12-18 裁示，#168 r7 R7-1）：一串連續的半形可見字元算一串；頭尾的半形標點全去掉之後，
+ *   只能有英數與 _ . * / -，每一段非空、不是 . 或 ..（結尾可帶一個 /）——不過＝讀不全，回 { bad: 那一串 }（整列判不出）；
+ *   過了的，頭尾標點各留 0 到全部的每一種都當寫法拿去比（(.env*) 比 .env*、`.claude/*.json` 比 .claude/*.json；寧可多算）。
+ */
+function a5Globs(part) {
+  const globs = [];
+  for (const run of part.match(/[\x21-\x7e]+/gu) ?? []) {
+    if (!run.includes('*')) continue;
+    const lead = run.match(new RegExp(`^[${A5_EDGE_CHARS}]*`, 'u'))[0].length;
+    const trail = run.slice(lead).match(new RegExp(`[${A5_EDGE_CHARS}]*$`, 'u'))[0].length;
+    const core = run.slice(lead, run.length - trail);
+    if (!/^[A-Za-z0-9_.*/-]+$/u.test(core) || core.replace(/\/$/u, '').split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return { bad: run };
+    for (let i = 0; i <= lead; i += 1) {
+      for (let j = 0; j <= trail; j += 1) {
+        const g = run.slice(lead - i, run.length - trail + j);
+        if (!globs.includes(g)) globs.push(g);
+      }
+    }
+  }
+  return { globs };
 }
 const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 /** 萬用字元：* 配一層裡的任何字、** 配任意層（含零層）；寫到資料夾為止（帶不帶結尾的 /）＝底下全部；大小寫不分。三種萬用字元以外一律照字面（#168 r6 R6-2）。 */
@@ -733,12 +756,12 @@ function namedMatch(named, p) {
  * A5 那一段有沒有點到這個路徑（#168 r6 R6-1：不拆那一段字，改拿這一支的每個路徑去比——路徑是確定的，那一段是自由的字）：
  *   ①整條路徑原樣出現在那一段裡（任何字元都算、大小寫不分）；
  *   ②它的某一層上層資料夾寫到名字結尾為止（「lib 底下」「scripts/git-hooks/」）；
- *   ③配得到那一段裡帶 * 的寫法。
+ *   ③配得到那一段裡帶 * 的寫法（讀法見 a5Globs）。
  *   ①②的頭尾界線：前面不是接著名字（英數 _ - *）或「名字/」（tools/package.json 不算點到根目錄的 package.json；./a.js 算 a.js），
  *   後面不是接著名字、副檔名（.英數）或下一層（docs/x.md 不算點到根目錄叫 DOCS 的檔）；界線只擋「其實是另一個名字」，中文字、空白、標點都算界線（寧可多算）。
- * 量不到：只用白話描述、沒寫出路徑的項目（第 19 項：那一列有這種項目，複審者照一般流程）。
+ * 機器不讀、複審者照一般流程（第 19 項）：只用白話描述的；不帶 * 的其他樣式（? […] {…}、正規式）；跟名字用的字黏在一起或用 / 當「或」連起來的。
  */
-function a5Covers(part, named, p) {
+function a5Covers(part, globs, p) {
   const t = part.toLowerCase();
   const q = p.toLowerCase();
   const at = (x, tail) => new RegExp(`(?<![a-z0-9_*-])(?<![a-z0-9_*-]/)${escRe(x)}${tail}`, 'u').test(t);
@@ -747,7 +770,7 @@ function a5Covers(part, named, p) {
   for (let i = 1; i < segs.length; i += 1) {
     if (at(segs.slice(0, i).join('/'), '/?(?![a-z0-9_*-]|\\.[a-z0-9]|/\\S)')) return true;
   }
-  return named.some((n) => n.includes('*') && namedMatch(n, p));
+  return globs.some((g) => namedMatch(g, p));
 }
 /** settings.json 的 forbidden 那一塊（沒有這個檔＝null；讀不懂＝undefined，當成有變）。 */
 function forbiddenBlock(text) {
@@ -761,7 +784,8 @@ function forbiddenBlock(text) {
  *   ②只往前：主幹那份清單（--base 那一版的 kit-lock.json）記的版本在受審這份之前；③改了哪些檔由呼叫的那一邊向平台問同一對 base／head 來（--files，不看 PR 說明）。
  * 走法：整支只有共用段＝輕量一輪；另有專案自己的檔＝分段（只審那些）；動到錢的攔截器的檔、專案自己的檔裡有 .github/（印這一行的雲端被這支改過）＝一般流程。
  *   錢的攔截器的檔＝同步固定提醒的 5 樣（settings.json 只算 forbidden 那一塊）加主幹那一版設定 A5 那一列「改到禁區清單」點名的檔；那一列沒寫＝判不出。
- *   點到＝這一支的路徑整條寫在那一段裡、它的上層資料夾寫到名字結尾、或配得到那一段帶 * 的寫法（拿路徑去比，不拆那一段字；#168 r4〜r6）。
+ *   點到＝這一支的路徑整條寫在那一段裡、它的上層資料夾寫到名字結尾、或配得到那一段帶 * 的寫法（拿路徑去比，不拆那一段字；#168 r4〜r6）；
+ *   帶 * 的那一串讀不全、或那一段有 * 而這一支有含空白或非半形字元的路徑＝判不出（Fable 2026-12-18 裁示，#168 r7）。
  * 退出碼：0＝印出走法（含不適用、判不出＝一般流程）；1＝證明不了（預演查到不一樣、往回同步、清單或環境對不上）——雲端那一步紅；參數錯＝2。
  * ⚠️ 守不到：這一行是雲端那一步印的，雲端設定在專案自己的 .github/，改了它的那一支印的不算（上面判一般流程，複審者另向平台列檔核）；
  *   套件取不到（改回私有、網路）只能判不出；套件那一版若沒掃成就合併，--route 自己不補掃（掃不掃照專案的掃描表）。
@@ -819,8 +843,13 @@ function route(root = ROOT, { kit, base, head: headSha = null, files, expect = n
   const named = baseSettings === null ? null : a5Named(baseSettings);
   if (named === null) return say('一般流程', `判不出：主幹那一版的 ${SETTINGS_FILE} 沒有 A5 那一列寫「${A5_MARK}」算哪些檔（錢的攔截器的名單不自己縮）`, [proof]);
   const part = a5Text(baseSettings);
+  const { globs, bad } = a5Globs(part);
+  if (bad !== undefined) return say('一般流程', `判不出：主幹那一版的 ${SETTINGS_FILE} A5 那一列帶 * 的「${bad}」讀不全（項目之間用空白或全形標點分開；名字裡有別的符號的，寫整條路徑或上層資料夾）`, [proof]);
+  // 帶 * 的寫法只切得出半形可見字元：這一支有含空白或非半形字元的路徑時比不全（Fable 2026-12-18 裁示③）
+  const unsure = part.includes('*') ? all.filter((p) => /[^\x21-\x7e]/u.test(p)) : [];
+  if (unsure.length) return say('一般流程', `判不出：主幹那一版的 ${SETTINGS_FILE} A5 那一列有帶 * 的寫法，這一支有含空白或非半形字元的路徑（${unsure.map((p) => JSON.stringify(p)).join('、')}），比不全`, [proof]);
   // 拿這一支的每個路徑去比 A5 那一段（整條寫出、上層資料夾寫出、* 的寫法）；settings.json 只算 forbidden 那一塊（下面）
-  const guard = all.filter((p) => guarded(p) || (p !== SETTINGS_FILE && a5Covers(part, named, p)));
+  const guard = all.filter((p) => guarded(p) || (p !== SETTINGS_FILE && a5Covers(part, globs, p)));
   // 大小寫不同的 settings.json（在不分大小寫的磁碟上會蓋掉那一份）整份算（#168 掃描 3）
   for (const p of all) if (p !== SETTINGS_FILE && p.toLowerCase() === SETTINGS_FILE && !guard.includes(p)) guard.push(p);
   if (all.includes(SETTINGS_FILE)) {
@@ -960,4 +989,4 @@ if (require.main === module) {
   process.exit(r.code);
 }
 
-module.exports = { LOCK_FILE, route, parseRouteFiles, GUARD_SHARED, GUARD_PATTERN, guarded, a5Named, a5Text, a5Covers, namedMatch, forbiddenBlock, rawPathOk, MACHINE, SHARED_PATHS, SELF_REL, COPIED_TEMPLATES, underShared, underSharedFolded, touchesShared, normalizeTouch, touch, sharedPathsIn, FINGERPRINT_SHARED, CODEX_TEMPLATE, FIXED, LockError, entries, headEntries, uncommitted, parentHazards, caseTwins, hiddenFlags, kitEntries, kitVersion, readLock, validateLock, compare, check, precheck, worktreeWarnings, retiredRefWarnings, copiedTemplateWarnings, syncWarnings, restoreCommands, restoreLines, nestedGit, gitLikeName, sync, write, declaration, parseArgs, main };
+module.exports = { LOCK_FILE, route, parseRouteFiles, GUARD_SHARED, GUARD_PATTERN, guarded, a5Named, a5Text, a5Globs, a5Covers, namedMatch, forbiddenBlock, rawPathOk, MACHINE, SHARED_PATHS, SELF_REL, COPIED_TEMPLATES, underShared, underSharedFolded, touchesShared, normalizeTouch, touch, sharedPathsIn, FINGERPRINT_SHARED, CODEX_TEMPLATE, FIXED, LockError, entries, headEntries, uncommitted, parentHazards, caseTwins, hiddenFlags, kitEntries, kitVersion, readLock, validateLock, compare, check, precheck, worktreeWarnings, retiredRefWarnings, copiedTemplateWarnings, syncWarnings, restoreCommands, restoreLines, nestedGit, gitLikeName, sync, write, declaration, parseArgs, main };
