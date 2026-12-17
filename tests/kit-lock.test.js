@@ -827,14 +827,14 @@ test('--route 的指令入口：--files 是平台給的原始檔名 JSON（照�
   }
 });
 
-test('--route 的一般流程名單：這棵樹的設定 A5 那一列「改到禁區清單」點名的共用檔都在名單上（Fable 裁示：固定提醒的 5 樣加 A5 那一列列的檔；套件與使用專案各跑一次）', () => {
+test('--route 的一般流程名單：這棵樹的設定 A5 那一列「改到禁區清單」點名的共用檔都在名單上（Fable 裁示：固定提醒的 5 樣加 A5 那一列列的檔；套件與使用專案各跑一次）', (t) => {
+  for (const p of [...lock.FINGERPRINT_SHARED, lock.CODEX_TEMPLATE]) assert.ok(lock.guarded(p), `${p}：同步那一行固定提醒點名的`);
   const where = (readSettings().locations || []).filter((row) => /\bA5\b/u.test(String(row.rules))).map((row) => String(row.where)).join('\n');
   const from = where.indexOf('改到禁區清單');
-  assert.ok(from >= 0, 'A5 那一列要寫「改到禁區清單」算哪些檔');
+  if (from < 0) { t.skip('這棵樹設定的 A5 那一列沒寫「改到禁區清單」算哪些檔（假設定或還沒填）：只核了固定提醒那幾樣'); return; }
   const named = [...where.slice(from).matchAll(/(?:[A-Za-z0-9_.*-]+\/)+[A-Za-z0-9_.*-]+/gu)].map((m) => m[0].replace(/\*/gu, 'x')).filter((p) => lock.underSharedFolded(p));
   assert.ok(named.includes('tools/forbidden-tools.js') && named.includes('tests/helpers/unfilled-settings.json'), `讀得到點名的檔：${named.join('、')}`);
   for (const p of named) assert.ok(lock.guarded(p), `${p}：A5 那一列點名了，動到要照一般流程`);
-  for (const p of [...lock.FINGERPRINT_SHARED, lock.CODEX_TEMPLATE]) assert.ok(lock.guarded(p), `${p}：同步那一行固定提醒點名的`);
 });
 
 test('--route 的雲端那一步：排在跑這支PR自己程式的步驟前面、受審的是事件記的 PR head、改了哪些檔向平台問同一對 base／head、用套件那一版的工具；兩份逐字相同', () => {
