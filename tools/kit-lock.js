@@ -723,10 +723,10 @@ function a5Named(text) {
   return named.some((n) => /[/.*]/u.test(n)) ? named : null;
 }
 /**
- * 點名的檔配這一支的路徑：* 配一層裡的任何字、** 配任意層；點名寫到資料夾為止（帶不帶結尾的 /）＝底下全部；大小寫不分（寧可多算）。
+ * 點名的檔配這一支的路徑：* 配一層裡的任何字、** 配任意層（含零層）；點名寫到資料夾為止（帶不帶結尾的 /）＝底下全部；大小寫不分（寧可多算）。
  */
 const namedMatch = (named, p) => {
-  const glob = named.replace(/\/+$/u, '').split('**').map((x) => x.split('*').map((y) => y.replace(/[.+?^${}()|[\]\\]/gu, '\\$&')).join('[^/]*')).join('.*');
+  const glob = named.replace(/\/+$/u, '').replace(/\*\*\/|\*\*|\*|[^*]+/gu, (x) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*' }[x] ?? x.replace(/[.+?^${}()|[\]\\]/gu, '\\$&')));
   return new RegExp(`^${glob}(?:/.*)?$`, 'iu').test(p);
 };
 /** settings.json 的 forbidden 那一塊（沒有這個檔＝null；讀不懂＝undefined，當成有變）。 */

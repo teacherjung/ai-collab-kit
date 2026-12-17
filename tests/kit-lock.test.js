@@ -903,10 +903,10 @@ test('--route 的一般流程名單：這棵樹的設定 A5 那一列「改到�
   assert.equal(lock.a5Text(JSON.stringify({ locations: [{ rules: 'A5', where: '叫停看留言' }] })), null, '那一列沒寫「改到禁區清單」');
   // 那一段寫出來的每一個路徑都算（不必有副檔名、資料夾寫到哪一層都算、* 與 ** 照樣認、句尾的點拿掉）；前後要不是路徑字元（#168 r4 R4-1、r5 R5-1）
   const a5Of = (where) => JSON.stringify({ locations: [{ rules: 'A5', where }] });
-  const said = lock.a5Named(a5Of('改到禁區清單：Dockerfile、scripts/git-hooks/ 底下、db/migrations 那一層、lib 底下、hooks/** 與 seeds/*/fixtures、見 tools/a.js.'));
+  const said = lock.a5Named(a5Of('改到禁區清單：Dockerfile、scripts/git-hooks/ 底下、db/migrations 那一層、lib 底下、hooks/** 與 seeds/*/fixtures、conf/**/key.json、見 tools/a.js.'));
   const hit = (p) => said.some((n) => lock.namedMatch(n, p));
-  for (const p of ['Dockerfile', 'scripts/git-hooks/x', 'db/migrations/1.sql', 'lib/a/b.js', 'tools/a.js', 'TOOLS/A.JS', 'hooks/a/b/c', 'seeds/v2/fixtures/a.json']) assert.equal(hit(p), true, p);
-  for (const p of ['x/Dockerfile', 'Dockerfile.bak', 'scripts/x', 'db/x.sql', 'libx/a.js', 'a.js', 'tools/a.jsx', 'seeds/v2/a.json', 'xhooks/a']) assert.equal(hit(p), false, p);
+  for (const p of ['Dockerfile', 'scripts/git-hooks/x', 'db/migrations/1.sql', 'lib/a/b.js', 'tools/a.js', 'TOOLS/A.JS', 'hooks/a/b/c', 'seeds/v2/fixtures/a.json', 'conf/key.json', 'conf/a/b/key.json']) assert.equal(hit(p), true, p);
+  for (const p of ['x/Dockerfile', 'Dockerfile.bak', 'scripts/x', 'db/x.sql', 'libx/a.js', 'a.js', 'tools/a.jsx', 'seeds/v2/a.json', 'xhooks/a', 'conf/a/b/other.json']) assert.equal(hit(p), false, p);
   // 認不全＝判不出（名單不自己縮）：路徑緊貼著非英文的字；只有白話、沒有一個像路徑的
   for (const where of ['改到禁區清單：說明.md、tools/a.js', '改到禁區清單：資料/a.js', '改到禁區清單：整份Dockerfile']) assert.equal(lock.a5Named(a5Of(where)), null, where);
   const named = lock.a5Named(JSON.stringify(readSettings()));
