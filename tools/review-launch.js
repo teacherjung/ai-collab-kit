@@ -4161,6 +4161,17 @@ function stripGrokPreamble(rawOutput) {
 // 相對家目錄的位置：開工體檢（tools/preflight.js）用它自己的家目錄參數算同一個位置，兩邊不各寫一份
 const AGY_LOGIN_HOME_REL = path.join('.local', 'share', 'ai-collab-kit', 'agy-box-home');
 const AGY_BIN_REL = path.join('.local', 'bin', 'agy');
+// 掃描只用凍結的那一份（擁有者 2026-12-17 選「凍結副本」）：agy 會自己更新、只換得到上面那一份；
+// 量過哪一版就把那一版複製到這裡（一版一個資料夾），執行器只複製這一份進箱，換版要重量、再凍結一份新的。
+const AGY_PINNED_DIR_REL = path.join('.local', 'share', 'ai-collab-kit', 'agy-pinned');
+/** 掃描指令帶的 --agy-version 那一版的凍結副本位置。 */
+function agyPinnedBin(version, home = os.homedir()) {
+  return path.join(home, AGY_PINNED_DIR_REL, String(version), 'agy');
+}
+/** 凍結副本從家目錄起逐層查（lstatChain）：中間哪一層是連結（例如連到會自己更新的那個資料夾）也不算凍結。回 file／missing／dir-not-real／not-file。 */
+function agyPinnedState(version, home = os.homedir(), fsImpl = fs) {
+  return lstatChain(home, path.join(AGY_PINNED_DIR_REL, String(version), 'agy'), fsImpl);
+}
 const AGY_LOGIN_HOME_DEFAULT = path.join(os.homedir(), AGY_LOGIN_HOME_REL);
 const AGY_TOKEN_REL = path.join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 const AGY_VERSION_RE = /^\d+\.\d+\.\d+$/u;
@@ -4648,7 +4659,22 @@ async function runAgyExec(argv, deps = {}) {
   const hostTreeBases = [realDir(cwdPath), cwdPath];
   if (hostTreeBases.some((p) => p.includes('\\'))) return refuse('掃描樹的路徑本身含反斜線（箱內路徑改寫與公開前的最後一關都接不住這種路徑）');
 
-  const agyBin = deps.agyBin || path.join(os.homedir(), AGY_BIN_REL);
+  const agyBin = deps.agyBin || agyPinnedBin(parsed.agyVersion, deps.homedir || os.homedir());
+  // 不跟隨符號連結：凍結副本或它上面哪一層連回會自己更新的那一份，就等於沒凍結（#159 掃描第 1 條：逐層查）
+  const pinnedProblem = () => {
+    let state;
+    try {
+      if (deps.agyBin) state = fs.lstatSync(agyBin).isFile() ? 'file' : 'not-file';
+      else state = agyPinnedState(parsed.agyVersion, deps.homedir || os.homedir());
+    } catch (e) {
+      state = e && e.code === 'ENOENT' ? 'missing' : 'unreadable';
+    }
+    if (state === 'file') return null;
+    if (state === 'missing') return `找不到凍結的 agy ${parsed.agyVersion} 副本（照協作套件 README 掃描那一項，量過這一版後凍結一份）`;
+    if (state === 'dir-not-real') return `凍結的 agy ${parsed.agyVersion} 副本所在的資料夾不是一般資料夾（不跟隨符號連結）`;
+    if (state === 'not-file') return `凍結的 agy ${parsed.agyVersion} 副本不是一般檔案（不跟隨符號連結）`;
+    return `讀不到凍結的 agy ${parsed.agyVersion} 副本`;
+  };
   const loginHome = deps.loginHome || AGY_LOGIN_HOME_DEFAULT;
   const sandboxExec = deps.sandboxExec || '/usr/bin/sandbox-exec';
   const profile = deps.profile || AGY_SEATBELT_PROFILE;
@@ -4673,9 +4699,8 @@ async function runAgyExec(argv, deps = {}) {
   const needles = agyLoginNeedles(tokenBuf);
   if (needles.length === 0) return refuse('箱子專用的登入檔裡找不到可以比對的值（輸出比對會失效）');
   if (!deps.spawnAgy) {
-    let isFile = false;
-    try { isFile = fs.statSync(agyBin).isFile(); } catch { /* 下面拒絕 */ }
-    if (!isFile) return refuse('找不到 Antigravity CLI 執行檔');
+    const why = pinnedProblem();
+    if (why) return refuse(why);
   }
 
   let boxDir = null;
@@ -4729,18 +4754,20 @@ async function runAgyExec(argv, deps = {}) {
       LANG: process.env.LANG || 'en_US.UTF-8',
     };
     if (!deps.spawnAgy) {
-      const realAgy = fs.realpathSync(agyBin);
+      // 建箱與預檢之後、複製之前再查一次（中間這段被換成連結就不複製）；複製的就是查過的那個路徑
+      const changed = pinnedProblem();
+      if (changed) return refuse(changed);
       try {
-        fs.copyFileSync(realAgy, boxAgyBin, fs.constants.COPYFILE_FICLONE);
+        fs.copyFileSync(agyBin, boxAgyBin, fs.constants.COPYFILE_FICLONE);
       } catch {
-        fs.copyFileSync(realAgy, boxAgyBin);
+        fs.copyFileSync(agyBin, boxAgyBin);
       }
       fs.chmodSync(boxAgyBin, 0o755);
     }
     // agy 會自己更新；箱子的放行範圍是對著量過的那一版定的，版本不同就不啟動。
     const seenVersion = versionFn({ sandboxExec, profile, boxDir, boxAgyBin, env: childEnv, spawnSyncImpl });
     if (seenVersion !== parsed.agyVersion) {
-      return refuse(`agy 版本 ${seenVersion || '讀不到'} 跟設定登記、量過的 ${parsed.agyVersion} 不同（先照協作套件 README 掃描那一項重量箱子，再改設定的 --agy-version）`);
+      return refuse(`agy 版本 ${seenVersion || '讀不到'} 跟設定登記、量過的 ${parsed.agyVersion} 不同（凍結副本的版本跟資料夾名不合：照協作套件 README 掃描那一項重新凍結）`);
     }
 
     const metaDir = path.dirname(outPath);
@@ -5217,4 +5244,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { describeDeps, findNodeModulesSource, isScanOnlyReviewer, decodeTextEscapes, backslashTolerantPattern, lstatChain, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };
+module.exports = { describeDeps, findNodeModulesSource, isScanOnlyReviewer, decodeTextEscapes, backslashTolerantPattern, lstatChain, runAgyExec, parseAgyExecArgs, verifyAgySeatbeltProfile, splitSeatbeltForms, AGY_PROFILE_FORMS, runAgySeatbeltProbe, agyLoginNeedles, agyOutputLeak, agyFailureKind, findEscapingSymlink, agyVersionInBox, AGY_SEATBELT_PROFILE, AGY_CREDENTIAL_SHAPES, AGY_READ_DENY_ROOTS, AGY_LOGIN_HOME_DEFAULT, AGY_LOGIN_HOME_REL, AGY_BIN_REL, AGY_PINNED_DIR_REL, agyPinnedBin, agyPinnedState, AGY_TOKEN_REL, main, launch, close, post, scanLaunch, scanPost, scanClose, deriveScanCommand, resolveScannerSpec, stripGrokPreamble, prepareVerdict, prepareScan, unwrapScanOutput, splitCommandArgs, defaultRunPost, defaultRunExec, fill, promptPart, substitute, scopeOf, roundsOf, twoMissesInARow, parseArgs, templateProblems, freshEntries, lockedTrees, runGrokExec, runGrokChild, GROK_WALL_MS, GROK_CLEANUP_MS, parseGrokExecArgs, materializeIsolatedGitRepo, snapshotTreeState, prepareGrokBoxAuth, grokAuthNeedles, startGrokRelay, grokRelayRejectReason, isGrokToleratedRefusal, runGrokSeatbeltProbe, verifyGrokSeatbeltProfile, canApplySeatbelt, GROK_SEATBELT_PROFILE, GROK_ALLOWED_REQUESTS, GROK_TOLERATED_REFUSALS, GROK_BOX_FIELDS, GROK_ENUM_FIELDS, GROK_PINNED_ISSUER, GROK_PINNED_CLIENT_ID, GROK_DUMMY_BEARER_PREFIX, FILL, SCAN_FILL, SCAN_TEMPLATE, SCAN_HEADER, FILE_SLOT, SAFE, COMMAND_TOKENS, SCAN_COMMAND_TOKENS, LaunchError };

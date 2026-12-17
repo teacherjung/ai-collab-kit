@@ -484,14 +484,62 @@ test('⑥ C1 開啟支數提醒（checkOpenChanges）：0／1／2 支與平台�
 });
 
 test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只驗一般檔案、不讀內容）；只做掃描的那一列不收複審', () => {
-  const { AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
+  const { agyPinnedBin, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
   assert.deepEqual(
     extractCommandSpec('node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --out {outFile}'),
     { bin: 'agy', usesGrokExec: false, usesAgyExec: true },
   );
+  assert.deepEqual(
+    extractCommandSpec('node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --out {outFile} --agy-version 1.2.3'),
+    { bin: 'agy', usesGrokExec: false, usesAgyExec: true, agyVersion: '1.2.3' },
+    '帶 --agy-version 的要取出版本：體檢查的是那一版的凍結副本',
+  );
+  {
+    // 凍結副本末段是符號連結：執行器會拒絕，體檢也不能說就緒（#159 r1 R1）
+    const h = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-agy-link-')));
+    try {
+      const real = path.join(h, 'real-agy');
+      fs.writeFileSync(real, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+      const pinnedLink = agyPinnedBin('1.2.3', h);
+      fs.mkdirSync(path.dirname(pinnedLink), { recursive: true });
+      fs.symlinkSync(real, pinnedLink);
+      const loginF = path.join(h, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
+      fs.mkdirSync(path.dirname(loginF), { recursive: true });
+      fs.writeFileSync(loginF, 'synthetic', { mode: 0o600 });
+      const cmd = 'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.2.3';
+      const st = {
+        participants: [{ role: '裁示者（人）', id: 'Boss', account: 'boss' }, { role: 'AI', id: 'Delta', account: 'ai' }],
+        defaultDivision: { implementer: 'Boss', reviewer: 'Boss' },
+        reviewers: [{ participant: 'Delta', strongest: 'm', second: '未設定', maxEffort: 'high', autoMode: '不開', source: 'Delta CLI', command: '未設定', scanCommand: cmd }],
+        scanner: { participant: 'Delta', tool: 'Delta CLI', source: 'Delta CLI', strongest: 'm', maxEffort: 'high', command: cmd },
+      };
+      const linked = checkSeats(st, { env: { PATH: '/usr/bin:/bin' }, homedir: h });
+      assert.equal(linked.seats.find((x) => x.participant === 'Delta').ok, false, linked.lines.join('\n'));
+      // 上面那一層是連結：也不算就緒（#159 掃描第 1 條）
+      fs.rmSync(path.dirname(pinnedLink), { recursive: true });
+      const realDir = path.join(h, 'real-dir');
+      fs.mkdirSync(realDir);
+      fs.copyFileSync(real, path.join(realDir, 'agy'));
+      fs.chmodSync(path.join(realDir, 'agy'), 0o755);
+      fs.symlinkSync(realDir, path.dirname(pinnedLink));
+      const dirLinked = checkSeats(st, { env: { PATH: '/usr/bin:/bin' }, homedir: h });
+      assert.equal(dirLinked.seats.find((x) => x.participant === 'Delta').ok, false, dirLinked.lines.join('\n'));
+      // 指令沒帶或寫壞 --agy-version：算沒有，而且不拿說明文字去查檔（#159 掃描第 3 條）
+      for (const bad of [cmd.replace(' --agy-version 1.2.3', ''), cmd.replace('1.2.3', '1.2')]) {
+        const looked = [];
+        const spy = { ...fs, lstatSync: (q, ...r) => { looked.push(String(q)); return fs.lstatSync(q, ...r); }, statSync: (q, ...r) => { looked.push(String(q)); return fs.statSync(q, ...r); } };
+        const res = checkSeats({ ...st, reviewers: [{ ...st.reviewers[0], scanCommand: bad }], scanner: { ...st.scanner, command: bad } }, { env: { PATH: '/usr/bin:/bin' }, homedir: h, fsImpl: spy });
+        assert.equal(res.seats.find((x) => x.participant === 'Delta').ok, false, bad);
+        assert.match(res.lines.join('\n'), /指令沒帶 --agy-version 或不是「主\.次\.修」三段數字/u, bad);
+        assert.ok(!looked.some((q) => q.includes('凍結副本')), '不可把說明文字當路徑查');
+      }
+    } finally {
+      fs.rmSync(h, { recursive: true, force: true });
+    }
+  }
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-agy-')));
   try {
-    const agyBin = path.join(home, AGY_BIN_REL);
+    const agyBin = agyPinnedBin('1.2.3', home);
     const loginFile = path.join(home, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
     fs.mkdirSync(path.dirname(agyBin), { recursive: true });
     fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
@@ -582,10 +630,10 @@ test('走 --agy-exec 的座位：認得隔離箱、查箱子專用登入（只�
 });
 
 test('只做掃描的座位不靠「現在是不是預設掃描者」認：它是預設、換成別人、兩種停掃寫法，座位都在、查的是隔離箱與專用登入；停掃不多列一個叫「無」的座位（理財 FIN-076）', () => {
-  const { AGY_BIN_REL, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
+  const { agyPinnedBin, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL } = require('../tools/review-launch.js');
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-preflight-scan-only-')));
   try {
-    const agyBin = path.join(home, AGY_BIN_REL);
+    const agyBin = agyPinnedBin('1.2.3', home);
     const loginFile = path.join(home, AGY_LOGIN_HOME_REL, AGY_TOKEN_REL);
     fs.mkdirSync(path.dirname(agyBin), { recursive: true });
     fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });

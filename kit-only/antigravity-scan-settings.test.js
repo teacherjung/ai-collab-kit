@@ -95,7 +95,8 @@ test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱�
   const { checkSeats } = require('../tools/preflight.js');
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-preflight-home-')));
   try {
-    const agyBin = path.join(home, reviewLaunch.AGY_BIN_REL);
+    const agyVersion = /--agy-version (\d+\.\d+\.\d+)/u.exec(settings.scanner.command)[1];
+    const agyBin = reviewLaunch.agyPinnedBin(agyVersion, home);
     const loginFile = path.join(home, reviewLaunch.AGY_LOGIN_HOME_REL, reviewLaunch.AGY_TOKEN_REL);
     fs.mkdirSync(path.dirname(agyBin), { recursive: true });
     fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
@@ -109,7 +110,7 @@ test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱�
     fs.writeFileSync(loginFile, 'synthetic', { mode: 0o600 });
     const after = checkSeats(settings, opts);
     assert.equal(seatOf(after).ok, true);
-    assert.equal(seatOf(after).binPath, agyBin, '查的是隔離執行器會起的那一支 agy');
+    assert.equal(seatOf(after).binPath, agyBin, '查的是隔離執行器會起的那一支 agy（登記那一版的凍結副本）');
     assert.match(after.lines.join('\n'), /Antigravity[^\n]*箱子專用登入就緒/u);
 
   } finally {
