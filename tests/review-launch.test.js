@@ -2669,7 +2669,7 @@ function cleanupFailureEvidence(result, signals = []) {
       outcome: pick(event.outcome, ['ok', 'ESRCH', 'EPERM', 'EACCES', 'EINVAL', 'OTHER']),
     })),
   };
-  return `檢查 runGrokChild 群組清理，重跑本檔有界子程序題；${JSON.stringify(projected)}`;
+  return `檢查 runBoxChild 群組清理，重跑本檔有界子程序題；${JSON.stringify(projected)}`;
 }
 
 function observeCleanupKill(events, getPid, kill) {
@@ -2710,9 +2710,9 @@ test('Grok 清理考題診斷先投影且觀測不改呼叫結果', () => {
   assert.ok(text.includes('"outcome":"OTHER"') && text.includes('"signal":null'));
 });
 
-test('Grok 有界子程序正常、非零、逾時與取消皆收本次群組', async () => {
-  const { runGrokChild } = require('../tools/review-launch');
-  assert.equal(typeof runGrokChild, 'function');
+test('隔離箱共用的有界子程序正常、非零、逾時與取消皆收本次群組', async () => {
+  const { runBoxChild } = require('../tools/review-launch');
+  assert.equal(typeof runBoxChild, 'function');
   const { gitEnv } = require('../tools/git-env');
   for (const mode of ['normal', 'nonzero', 'timeout', 'cancel', 'relay', 'SIGINT', 'SIGTERM']) {
     const controller = new AbortController();
@@ -2727,7 +2727,7 @@ test('Grok 有界子程序正常、非零、逾時與取消皆收本次群組', 
     let result;
     let fixedLimits;
     try {
-      result = await runGrokChild(process.execPath, ['-e', source], { env: gitEnv() }, {
+      result = await runBoxChild(process.execPath, ['-e', source], { env: gitEnv() }, {
         signal: controller.signal, wallMs: mode === 'timeout' ? 100 : 3000,
         cleanupMs: 2000, failed: () => broken,
         onStart: limits => { fixedLimits = limits; },
@@ -2735,7 +2735,7 @@ test('Grok 有界子程序正常、非零、逾時與取消皆收本次群組', 
     } finally { clearTimeout(timer); }
     const evidence = `${mode}：${cleanupFailureEvidence(result)}`;
     assert.equal(result.status, mode === 'normal' ? 0 : mode === 'nonzero' ? 3 : 2, evidence);
-    assert.ok(result.diagnostic, '檢查 runGrokChild 的有限診斷，重跑本檔有界子程序題');
+    assert.ok(result.diagnostic, '檢查 runBoxChild 的有限診斷，重跑本檔有界子程序題');
     assert.equal(result.diagnostic.trigger, ({ normal: 'child_exit', nonzero: 'child_exit', timeout: 'deadline', cancel: 'cancelled', relay: 'relay_problem', SIGINT: 'cancelled', SIGTERM: 'cancelled' })[mode]);
     assert.equal(result.diagnostic.childExitCode, mode === 'normal' ? 0 : mode === 'nonzero' ? 3 : null);
     assert.equal(result.diagnostic.groupState, 'empty', evidence);
@@ -2753,7 +2753,7 @@ test('Grok 有界子程序正常、非零、逾時與取消皆收本次群組', 
 });
 
 test('Grok 清理期間的首個否決保留原始退出與安全診斷', async () => {
-  const { runGrokChild } = require('../tools/review-launch');
+  const { runBoxChild } = require('../tools/review-launch');
   const { EventEmitter } = require('node:events');
   const { PassThrough } = require('node:stream');
   for (const mode of ['cancelled', 'deadline', 'relay_problem', 'cancel_then_relay', 'none']) {
@@ -2770,7 +2770,7 @@ test('Grok 清理期間的首個否決保留原始退出與安全診斷', async 
     const close = () => { empty = true; child.emit('close', 0, null); };
     let result;
     try {
-      result = await runGrokChild('synthetic-only', [], {}, {
+      result = await runBoxChild('synthetic-only', [], {}, {
         signal: controller.signal, wallMs: mode === 'deadline' ? 50 : 2000, cleanupMs: 1000,
         spawnChild() { queueMicrotask(() => child.emit('exit', 0, null)); return child; },
         kill(pid, signal) {
@@ -2807,12 +2807,12 @@ test('Grok 清理期間的首個否決保留原始退出與安全診斷', async 
   }
 });
 
-test('Grok 有界子程序診斷分離觸發與清理且不留合成機密', async () => {
-  const { runGrokChild } = require('../tools/review-launch');
+test('隔離箱共用的有界子程序診斷分離觸發與清理且不留合成機密', async () => {
+  const { runBoxChild } = require('../tools/review-launch');
   const { gitEnv } = require('../tools/git-env');
   const secret = 'SYNTHETIC-PRIVATE-DIAGNOSTIC';
   const source = `process.stdout.write(${JSON.stringify(secret)});process.stderr.write(${JSON.stringify(secret)});process.exitCode=2;`;
-  const direct = await runGrokChild(process.execPath, ['-e', source], { env: gitEnv() });
+  const direct = await runBoxChild(process.execPath, ['-e', source], { env: gitEnv() });
   assert.equal(direct.status, 2);
   assert.equal(direct.diagnostic.trigger, 'child_exit');
   assert.equal(direct.diagnostic.childExitCode, 2);
@@ -2822,7 +2822,7 @@ test('Grok 有界子程序診斷分離觸發與清理且不留合成機密', asy
   assert.equal(JSON.stringify(direct.diagnostic).includes(secret), false);
   for (const stage of ['record', 'spawn']) {
     let spawned = false;
-    const failed = await runGrokChild(secret, [secret], { env: gitEnv() }, {
+    const failed = await runBoxChild(secret, [secret], { env: gitEnv() }, {
       onStart() { if (stage === 'record') throw new Error(secret); },
       spawnChild() { spawned = true; throw new Error(secret); },
     });
@@ -2832,7 +2832,7 @@ test('Grok 有界子程序診斷分離觸發與清理且不留合成機密', asy
     assert.equal(failed.diagnostic.childExitCode, null);
     assert.equal(JSON.stringify(failed.diagnostic).includes(secret), false);
   }
-  const missing = await runGrokChild(`/synthetic-missing/${secret}`, [], { env: gitEnv() }, { cleanupMs: 100 });
+  const missing = await runBoxChild(`/synthetic-missing/${secret}`, [], { env: gitEnv() }, { cleanupMs: 100 });
   assert.equal(missing.status, 2);
   assert.equal(missing.diagnostic.trigger, 'spawn_failed');
   assert.equal(missing.diagnostic.childExitCode, null);
@@ -2841,7 +2841,7 @@ test('Grok 有界子程序診斷分離觸發與清理且不留合成機密', asy
   // 機器忙時可能趕不上（套件 #147 的代裁：這一段只動時間窗）。這裡的假 kill 探群組一律回 EPERM，EPERM 只算這一刻不明、收尾期限內照間隔再探
   // （題名「kill 回 EPERM 只算這一刻不明」那一題），所以這一段要等到收尾期限才拒收。這個代價是套件 #147 的 Fable 代裁預期的，
   // 那則也寫了不要為了省時間把期限縮回窄時間窗：期限越短，機器忙時越容易紅在子程序結束碼那一句。
-  const combined = await runGrokChild(process.execPath, ['-e', 'setTimeout(()=>process.exit(0),250)'], { env: gitEnv() }, {
+  const combined = await runBoxChild(process.execPath, ['-e', 'setTimeout(()=>process.exit(0),250)'], { env: gitEnv() }, {
     wallMs: 50, cleanupMs: 5000,
     kill(pid, signal) { if (signal === 0) throw Object.assign(new Error(secret), { code: 'EPERM' }); return process.kill(pid, signal); },
   });
@@ -2891,8 +2891,8 @@ test('清理另一群組只容忍 ESRCH，其他原錯誤優先且不等 close',
   }
 });
 
-test('Grok 有界子程序收持管線後代且不碰另一群組，未知狀態拒收', async () => {
-  const { runGrokChild } = require('../tools/review-launch');
+test('隔離箱共用的有界子程序收持管線後代且不碰另一群組，未知狀態拒收', async () => {
+  const { runBoxChild } = require('../tools/review-launch');
   const { spawn } = require('node:child_process');
   const { gitEnv } = require('../tools/git-env');
   const other = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { env: gitEnv(), detached: true, stdio: 'ignore' });
@@ -2904,7 +2904,7 @@ test('Grok 有界子程序收持管線後代且不碰另一群組，未知狀態
     const source = `const {spawn}=require('node:child_process');
       const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:['ignore',1,2]});
       child.once('spawn',()=>{console.log(child.pid);setTimeout(()=>process.exit(0),50);});`;
-    const result = await runGrokChild(process.execPath, ['-e', source], { env: gitEnv() }, { wallMs: 3000, cleanupMs: 2000,
+    const result = await runBoxChild(process.execPath, ['-e', source], { env: gitEnv() }, { wallMs: 3000, cleanupMs: 2000,
       spawnChild(...args) { const child = spawn(...args); groupPid = child.pid; return child; },
       kill: observeCleanupKill(signals, () => groupPid, process.kill.bind(process)),
     });
@@ -2917,7 +2917,7 @@ test('Grok 有界子程序收持管線後代且不碰另一群組，未知狀態
     assert.doesNotThrow(() => process.kill(other.pid, 0));
     let unknownPid;
     const unknownSignals = [];
-    const unknown = await runGrokChild(process.execPath, ['-e', 'process.stdout.write("synthetic")'], { env: gitEnv() }, {
+    const unknown = await runBoxChild(process.execPath, ['-e', 'process.stdout.write("synthetic")'], { env: gitEnv() }, {
       wallMs: 3000, cleanupMs: 500,
       spawnChild(...args) { const child = spawn(...args); unknownPid = child.pid; return child; },
       kill: observeCleanupKill(unknownSignals, () => unknownPid, (pid, signal) => {
@@ -2927,7 +2927,7 @@ test('Grok 有界子程序收持管線後代且不碰另一群組，未知狀態
     const unknownEvidence = cleanupFailureEvidence(unknown, unknownSignals);
     assert.ok(unknownSignals.some(event => event.signal === 0 && event.ownGroup && event.outcome === 'EPERM'), unknownEvidence);
     assert.equal(unknown.status, 2, unknownEvidence);
-    assert.ok(unknown.diagnostic, '檢查 runGrokChild 的清理診斷，重跑本檔有界子程序題');
+    assert.ok(unknown.diagnostic, '檢查 runBoxChild 的清理診斷，重跑本檔有界子程序題');
     assert.equal(unknown.diagnostic.trigger, 'child_exit');
     assert.equal(unknown.diagnostic.childExitCode, 0);
     assert.equal(unknown.diagnostic.cleanupFailed, true, unknownEvidence);
@@ -2939,8 +2939,8 @@ test('Grok 有界子程序收持管線後代且不碰另一群組，未知狀態
   }
 });
 
-test('Grok 有界子程序收尾時 kill 回 EPERM 只算這一刻不明：期限內再探到 ESRCH 才收，到期限仍 EPERM、或遇到 EPERM 以外的錯誤拒收（套件 #147 的 Fable 代裁）', async () => {
-  const { runGrokChild } = require('../tools/review-launch');
+test('隔離箱共用的有界子程序收尾時 kill 回 EPERM 只算這一刻不明：期限內再探到 ESRCH 才收，到期限仍 EPERM、或遇到 EPERM 以外的錯誤拒收（套件 #147 的 Fable 代裁）', async () => {
+  const { runBoxChild } = require('../tools/review-launch');
   const { gitEnv } = require('../tools/git-env');
   const fail = code => Object.assign(new Error('synthetic'), { code });
   const real = (target, signal) => process.kill(target, signal);
@@ -2951,7 +2951,7 @@ test('Grok 有界子程序收尾時 kill 回 EPERM 只算這一刻不明：期�
   const run = async (source, cleanupMs, fake) => {
     let pid;
     const events = [];
-    const result = await runGrokChild(process.execPath, ['-e', source], { env: gitEnv() }, {
+    const result = await runBoxChild(process.execPath, ['-e', source], { env: gitEnv() }, {
       wallMs: 5000, cleanupMs,
       spawnChild(...args) { const child = spawn(...args); pid = child.pid; return child; },
       kill: observeCleanupKill(events, () => pid, (target, signal) => fake(target, signal, pid)),

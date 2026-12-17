@@ -86,8 +86,8 @@ R6 修補的完整檢查曾在持管線後代題的 `groupEmpty` 斷言失敗；
 
 ## 2026-12-13 收尾時 EPERM 的判法
 
-- 依[套件 #147 的 Fable 代裁](https://github.com/teacherjung/ai-collab-kit/pull/147#issuecomment-7665607953)：`runGrokChild` 與 `tools/preflight.js` 的 `runProbeCommand` 收尾時，探群組或送訊號回 `EPERM` 只算「這一刻不明」，在收尾一開始算好的期限內照原本 20 毫秒的間隔再探，探到 `ESRCH` 才算清空；期限到了還是 `EPERM` 照舊拒收，`EPERM` 以外的錯誤照舊。10/28 那一段「只有 `ESRCH` 算群組不存在」不變，「其他查核錯誤拒收」對 `EPERM` 改成上面的判法。
+- 依[套件 #147 的 Fable 代裁](https://github.com/teacherjung/ai-collab-kit/pull/147#issuecomment-7665607953)：`runBoxChild` 與 `tools/preflight.js` 的 `runProbeCommand` 收尾時，探群組或送訊號回 `EPERM` 只算「這一刻不明」，在收尾一開始算好的期限內照原本 20 毫秒的間隔再探，探到 `ESRCH` 才算清空；期限到了還是 `EPERM` 照舊拒收，`EPERM` 以外的錯誤照舊。10/28 那一段「只有 `ESRCH` 算群組不存在」不變，「其他查核錯誤拒收」對 `EPERM` 改成上面的判法。
 - 理由：套件待辦「Grok 有界子程序」那一條 12/12 的量測——群組裡只剩還沒被回收的殭屍時，訊號 0、SIGTERM、SIGKILL 都回 `EPERM`，回收後三種都回 `ESRCH`。舊判法一探到 `EPERM` 就當場判不明，機器忙時會把已經收掉、只是還沒回收的群組判成收尾失敗。
-- 探到 `EPERM` 的那一輪不送訊號；`runProbeCommand` 同時追蹤幾組時，探到 `EPERM` 的那一組不擋另一組活著的照送。收尾期限（`GROK_CLEANUP_MS` 十秒、`runProbeCommand` 預設三秒）與診斷欄位的白名單都沒改，期限到了還是 `EPERM` 的，診斷記成 `unknown`。
+- 探到 `EPERM` 的那一輪不送訊號；`runProbeCommand` 同時追蹤幾組時，探到 `EPERM` 的那一組不擋另一組活著的照送。收尾期限（`BOX_CLEANUP_MS` 十秒、`runProbeCommand` 預設三秒）與診斷欄位的白名單都沒改，期限到了還是 `EPERM` 的，診斷記成 `unknown`。
 - 本段不涵蓋：Linux 上殭屍怎麼回沒量；雲端檢查綠不算這一段的證據，證據是注入 `EPERM` 的考題（`tests/review-launch.test.js` 與 `tests/preflight.test.js` 裡題名含「kill 回 EPERM」的）與本機量測（記在 `BACKLOG.md`「Grok 有界子程序」那一條）。
-- 後話（2026-12）：開工體檢的點火試跑 `--probe` 拿掉了，`tools/preflight.js` 的 `runProbeCommand` 與 `tests/preflight.test.js` 裡題名含「kill 回 EPERM」的那一題跟著不在；本段講它們的字是當時的紀錄，現在這個判法只剩 `runGrokChild` 那一處（Antigravity 的隔離執行也經它起子程序）與 `tests/review-launch.test.js` 的考題。
+- 後話（2026-12）：開工體檢的點火試跑 `--probe` 拿掉了，`tools/preflight.js` 的 `runProbeCommand` 與 `tests/preflight.test.js` 裡題名含「kill 回 EPERM」的那一題跟著不在；本段講它們的字是當時的紀錄，現在這個判法只剩 `runBoxChild` 那一處（Antigravity 的隔離執行也經它起子程序）與 `tests/review-launch.test.js` 的考題。
