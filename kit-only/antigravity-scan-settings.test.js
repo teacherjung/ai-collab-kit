@@ -66,6 +66,16 @@ test('--agy-version 跟 Antigravity 列 verified 記的實測版本一致', SKIP
   assert.match(agyVersion, /^\d+\.\d+\.\d+$/u);
   assert.ok(row.verified.includes(`agy ${agyVersion}（`), '改了 --agy-version，就要在 Antigravity 列的 verified 記下那一版的實測');
   assert.ok(row.command.includes(`/agy-pinned/${agyVersion}:$PATH"`), '複審那一行用的凍結副本要跟掃描同一版：升級時兩條指令一起改');
+  // agy 會在背景把正在跑的那一份換成最新版：資料夾名是舊版、裡面卻是新版時，複審要在起跑前就停（掃描由隔離執行器核）
+  const gate = `cd "./$(agy --version | grep -vFx ${agyVersion} | sed 's/^/凍結的agy版本不對：/')"`;
+  assert.ok(row.command.includes(`:$PATH" && ${gate} && agy -p `), '複審那一行起跑前要核凍結副本真的是那一版');
+  // 實跑那一段：版本對＝留在原地往下走；不對＝cd 失敗、說出是哪一版、後面不跑
+  const run = (v) => spawnSync('/bin/sh', ['-c', `agy() { echo ${v}; }; ${gate} && echo 起跑`], { encoding: 'utf8', cwd: ROOT });
+  assert.equal(run(agyVersion).stdout, '起跑\n');
+  const wrong = run('9.9.9');
+  assert.notEqual(wrong.status, 0);
+  assert.equal(wrong.stdout, '');
+  assert.match(wrong.stderr, /凍結的agy版本不對：9\.9\.9/u);
 });
 
 test('Antigravity 正式複審：用 agy 自帶的沙箱、關掉自動模式、放行與拒絕清單逐項釘死', SKIP, () => {
