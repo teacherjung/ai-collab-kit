@@ -73,9 +73,9 @@ test('--agy-version 跟 Antigravity 列 verified 記的實測版本一致', SKIP
 /**
  * 把 Antigravity 複審那一行填好，交給正式執行入口 defaultRunExec 跑（不連外、不碰真的 agy）。
  * 家目錄換成暫存的，凍結資料夾裡放一支假 agy，PATH 後面另有一支同版的日常 agy：查版本跑 ver；真的起跑就記下在哪裡、
- * 跑的是哪一支、收到什麼 --settings，印 say、退 rc。審查樹與突變副本是真的 git 倉庫（git: false＝普通資料夾）。
+ * 跑的是哪一支、收到什麼 --settings，印 say、退 rc。審查樹與突變副本預設都是真的 git 倉庫；git 只列其中一個＝另一個是普通資料夾。
  */
-function runReview({ ver, rc = 0, pinned = 0o755, say, git = true }) {
+function runReview({ ver, rc = 0, pinned = 0o755, say, git = ['tree', 'mutation'] }) {
   const box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-command-')));
   const before = { HOME: process.env.HOME, PATH: process.env.PATH };
   const at = (name) => path.join(box, name);
@@ -83,7 +83,7 @@ function runReview({ ver, rc = 0, pinned = 0o755, say, git = true }) {
   const daily = path.join(box, 'daily', 'agy');
   try {
     for (const d of [path.dirname(bin), path.dirname(daily), at('tree'), at('mutation')]) fs.mkdirSync(d, { recursive: true });
-    if (git) for (const d of ['tree', 'mutation']) assert.equal(spawnSync('git', ['init', '-q', at(d)], { env: gitEnv() }).status, 0);
+    for (const d of git) assert.equal(spawnSync('git', ['init', '-q', at(d)], { env: gitEnv() }).status, 0);
     fs.writeFileSync(at('prompt.md'), '提示');
     fs.writeFileSync(at('say.txt'), say);
     const fake = `#!/bin/sh\nif [ "$1" = --version ]; then ${ver}; exit; fi\n{ pwd; echo "$0"; } > '${at('started')}'\nwhile [ $# -gt 0 ]; do if [ "$1" = --settings ]; then printf %s "$2" > '${at('settings.json')}'; fi; shift; done\ncat '${at('say.txt')}'\nexit ${rc}\n`;
@@ -121,7 +121,9 @@ test('Antigravity 複審那一行穿過正式執行入口實跑（假的 agy，�
     ['只有開頭像', /凍結的agy版本不對：/u, { ver: `${SAME}0` }],
     ['前面多印一行', /凍結的agy版本不對：/u, { ver: `echo 更新中; ${SAME}` }],
     ['後面多印一行', /凍結的agy版本不對：有新版/u, { ver: `${SAME}; echo 有新版` }],
-    ['查不到 git 目錄（不然放行清單會多出空的路徑）', /查不到主倉庫的git目錄/u, { ver: SAME, git: false }],
+    // 兩個 git 目錄各自查不到：不停的話，放行清單會多出空的路徑
+    ['只有主倉庫的 git 目錄查不到', /查不到主倉庫的git目錄/u, { ver: SAME, git: ['mutation'] }],
+    ['只有突變副本的 git 目錄查不到', /查不到突變副本的git目錄/u, { ver: SAME, git: ['tree'] }],
   ]) {
     const r = runReview({ say: VERDICT, ...opts });
     assert.match(r.error, why, `${name}：要說出為什麼停`);
