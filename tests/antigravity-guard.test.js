@@ -25,7 +25,7 @@ function rig(scratch, { forbidden = LIST, edit } = {}) {
   const stage = path.join(home, 'stage');
   for (const rel of COPY_FILES) {
     fs.mkdirSync(path.dirname(path.join(stage, rel)), { recursive: true });
-    if (rel === 'settings.json') fs.writeFileSync(path.join(stage, rel), JSON.stringify({ forbidden }));
+    if (rel === 'settings.json') fs.writeFileSync(path.join(stage, rel), `${JSON.stringify({ forbidden }, null, 2)}\n`); // 跟 tools/guard-copy.js 抽複本的寫法相同，指紋才跟同一份清單的樹對得上
     else fs.copyFileSync(path.join(KIT, rel), path.join(stage, rel));
   }
   if (edit) edit(stage);
@@ -184,6 +184,16 @@ test('⑥--check：兩層都在而且擋得下測試鈕才退 0；缺一層、�
   put(guard.HOOKS_REL, 'not json');
   red(/第一層（鉤子）沒裝/u, '鉤子檔壞了');
   green('第一層改回來');
+  assert.match(check(project(scratch, LIST)).out, /清單跟這棵樹一致/u);
+  assert.match(check().out, /沒填禁區清單/u);
+  // 讀不出來不能當成「沒填」：只有四個檔都在、清單明確是未設定的才免核新舊（#174 r1 R1）
+  const broken = (why, edit, forbidden = LIST) => { const r = project(scratch, forbidden); edit(r); red(/核不了裝上的是不是這個專案現在的清單/u, why, r); };
+  const write = (text) => (r) => fs.writeFileSync(path.join(r, 'settings.json'), text);
+  broken('設定檔是壞 JSON', write('{'));
+  broken('設定檔裡整塊不見', write('{}'));
+  broken('清單那一塊是空的', write('{"forbidden":{}}'));
+  for (const rel of COPY_FILES) broken(`缺 ${rel}`, (r) => fs.unlinkSync(path.join(r, rel)));
+  broken('清單沒填、但判斷程式不見了', (r) => fs.unlinkSync(path.join(r, 'tools', 'forbidden-tools.js')), { name: '未設定' });
   red(/釘的是別份清單/u, '這棵樹的清單改過', project(scratch, { ...LIST, deny: [...LIST.deny, 'mcp__other__new_thing'] }));
   fs.renameSync(copy, `${copy}x`);
   red(/沒有照清單擋下測試鈕/u, '複本不在：那一行全擋，但理由不是清單，驗收不算過');

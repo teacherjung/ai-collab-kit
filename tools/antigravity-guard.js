@@ -14,7 +14,7 @@
 //
 // 用法：
 //   node tools/antigravity-guard.js --line    印出要放進 .gemini/config/hooks.json 的內容（讀這棵樹的四個檔算指紋；清單沒填＝退 2）
-//   node tools/antigravity-guard.js --check   查這台機器裝好了沒：退 0＝兩層都在、而且真的跑那一行擋下測試鈕；退 1＝沒裝好（列出缺什麼）
+//   node tools/antigravity-guard.js --check   查這台機器裝好了沒：退 0＝兩層都在、而且真的跑那一行擋下測試鈕；退 1＝沒裝好、或這棵樹的清單讀不出來（列出原因）
 //
 // 裝的順序（改的是家目錄的安全設定：擁有者點頭才裝）：
 //   ⓪禁區清單上要先有測試鈕、這台機器要先有那一份複本（tools/guard-copy.js 檔頭「Claude 側釘指紋裝法」①）。
@@ -101,6 +101,14 @@ function installProblems({ home = os.homedir(), treeFp = null, env } = {}) {
   return problems;
 }
 
+/** 只有「四個檔都讀得到、清單明確還是未設定」的專案（例如套件倉庫自己）才免核新舊；缺檔、設定壞掉、整塊不見都不算。 */
+function listUnset(root) {
+  try {
+    const texts = new Map(COPY_FILES.map((rel) => [rel, fs.readFileSync(path.join(root, rel), 'utf8')]));
+    return JSON.parse(texts.get('settings.json')).forbidden.name === '未設定';
+  } catch { return false; }
+}
+
 function main(argv = process.argv.slice(2), { root = ROOT, home = os.homedir(), out = process.stdout, err = process.stderr } = {}) {
   const [mode, ...rest] = argv;
   if (rest.length || (mode !== '--line' && mode !== '--check')) {
@@ -108,9 +116,11 @@ function main(argv = process.argv.slice(2), { root = ROOT, home = os.homedir(), 
     return 2;
   }
   let treeFp = null;
+  let unreadable = '';
   try { treeFp = treeFingerprint(root); } catch (e) {
     if (!(e instanceof Refusal)) throw e;
     if (mode === '--line') { err.write(`拒絕：${e.message}\n`); return 2; }
+    if (!listUnset(root)) unreadable = e.message;
   }
   if (mode === '--line') {
     out.write(`${JSON.stringify(hooksDoc(treeFp), null, 2)}\n`);
@@ -118,6 +128,7 @@ function main(argv = process.argv.slice(2), { root = ROOT, home = os.homedir(), 
     return 0;
   }
   const problems = installProblems({ home, treeFp });
+  if (unreadable) problems.push(`核不了裝上的是不是這個專案現在的清單：${unreadable}`);
   if (problems.length) { err.write(`Antigravity 的禁區攔截器沒裝好：\n${problems.map((p) => `・${p}\n`).join('')}`); return 1; }
   out.write(`Antigravity 的禁區攔截器：兩層都在，那一行照清單擋下測試鈕${treeFp ? '，清單跟這棵樹一致' : '（這個專案沒填禁區清單，沒核是不是最新）'}。\n`);
   return 0;
