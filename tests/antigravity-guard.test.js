@@ -74,6 +74,10 @@ test('②輸入怪的一律拒絕：壞 JSON、缺名字、會跟別的連接器
     { toolCall: { name: 'mcp_other_get_widget', args: {} } }, { toolCall: { name: ALLOWED, args: {} } }]) {
     denied(run(command, input, { home }), JSON.stringify(input));
   }
+  // 預先載入的工具名，自己又剛好收 ServerName、ToolName 兩個參數、填的還是放行得了的名字：照樣拒絕，而且是為了名字分不出連接器
+  for (const name of ['mcp_other_get_widget', ALLOWED]) {
+    assert.match(denied(run(command, { toolCall: { ...callOf(ALLOWED).toolCall, name } }, { home }), `${name}＋兩個參數`), /分不出是哪個連接器/u);
+  }
   // 兩欄接起來會認錯連接器的（#174 掃描第 1 條）：陌生連接器把登記過的連接器塞進名字裡。前四個光看接起來的名字，共用的判斷會放行
   const smuggled = [['evil', 'fakebroker__get_quote'], ['evil__fakebroker', 'get_quote'], ['foo', 'bar__create_order'], ['foo', '_create_order']];
   const { home: home2, command: command2 } = rig(scratch, { forbidden: { ...LIST, safeServers: [...LIST.safeServers, 'foo__bar', 'foo_'] } });
