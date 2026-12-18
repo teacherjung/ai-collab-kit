@@ -53,7 +53,7 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
     '協作欄位（四欄齊全、實作者不等於複審者）',
     '堆疊（底是主幹、上面沒有疊別支）',
     '真考卷（必要檢查最新場次真的跑過且成功）',
-    '跨PR試合併（與每支以主幹為底的開著PR真合起來跑三關）',
+    '跨PR試合併（主幹又前進時，與最新主幹真合起來跑三關）',
   ], '六道閘的名字與順序（合併指令照這個順序跑）');
   assert.deepEqual(s.checks.commands, [['node', '--test']]);
   assert.deepEqual(s.acceptance.tiers.map((t) => t.id), ['免驗收']);
