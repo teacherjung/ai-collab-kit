@@ -64,47 +64,54 @@ test('--agy-version 跟 Antigravity 列 verified 記的實測版本一致', SKIP
   const { agyVersion } = reviewLaunch.parseAgyExecArgs(filledArgv().slice(3));
   assert.match(agyVersion, /^\d+\.\d+\.\d+$/u);
   assert.ok(row.verified.includes(`agy ${agyVersion}（`), '改了 --agy-version，就要在 Antigravity 列的 verified 記下那一版的實測');
-  assert.ok(row.command.includes(`/agy-pinned/${agyVersion}:$PATH"`), '複審那一行用的凍結副本要跟掃描同一版：升級時兩條指令一起改');
+  assert.ok(row.command.includes(`/agy-pinned/${agyVersion}" && export PATH="$AGY_PIN:$PATH" && `), '複審那一行用的凍結副本要跟掃描同一版：升級時兩條指令一起改');
 });
 
-test('Antigravity 複審那一行穿過正式執行入口實跑（假的 agy，不連外）：版本查不到或不對就不起跑、agy 失敗整行失敗又不留結論檔（套件 #175 r1）', SKIP, () => {
+test('Antigravity 複審那一行穿過正式執行入口實跑（假的 agy，不連外）：凍結副本不在、版本查不到或不對就不起跑，agy 失敗整行失敗又不留結論檔（套件 #175 r1、r2）', SKIP, () => {
   const { agyVersion } = reviewLaunch.parseAgyExecArgs(filledArgv().slice(3));
   const verdict = '🤖 Antigravity｜來源：Antigravity CLI｜審 `abc1234`｜r1｜結論：通過\n內文\n未貼\n';
-  /** 家目錄換成暫存的，凍結資料夾裡放一支假 agy：查版本回 ver、退 verRc；真的起跑回「雜訊＋結論」、退 rc。 */
-  const run = ({ ver = `echo ${agyVersion}`, rc = 0 }) => {
+  /** 家目錄換成暫存的，凍結資料夾裡放一支假 agy（PATH 後面另有一支同版的日常 agy）：查版本跑 ver；真的起跑印「雜訊＋結論」、退 rc。 */
+  const run = ({ ver = `echo ${agyVersion}`, rc = 0, pinned = 0o755 }) => {
     const box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-command-')));
-    const before = process.env.HOME;
+    const before = { HOME: process.env.HOME, PATH: process.env.PATH };
     try {
       const at = (name) => path.join(box, name);
       const bin = path.join(box, '.local', 'share', 'ai-collab-kit', 'agy-pinned', agyVersion, 'agy');
-      for (const d of [path.dirname(bin), at('tree'), at('mutation')]) fs.mkdirSync(d, { recursive: true });
+      const daily = path.join(box, 'daily', 'agy');
+      for (const d of [path.dirname(bin), path.dirname(daily), at('tree'), at('mutation')]) fs.mkdirSync(d, { recursive: true });
       fs.writeFileSync(at('prompt.md'), '提示');
       fs.writeFileSync(at('say.txt'), `啟動雜訊\n${verdict}`);
-      fs.writeFileSync(bin, `#!/bin/sh\nif [ "$1" = --version ]; then ${ver}; exit; fi\npwd > '${at('started')}'\ncat '${at('say.txt')}'\nexit ${rc}\n`, { mode: 0o755 });
+      const fake = `#!/bin/sh\nif [ "$1" = --version ]; then ${ver}; exit; fi\n{ pwd; echo "$0"; } > '${at('started')}'\ncat '${at('say.txt')}'\nexit ${rc}\n`;
+      if (pinned !== null) fs.writeFileSync(bin, fake, { mode: pinned });
+      fs.writeFileSync(daily, fake, { mode: 0o755 });
       const tokens = { model: row.strongest, effort: row.maxEffort, reviewTree: at('tree'), mutationCopy: at('mutation'), promptFile: at('prompt.md'), outFile: at('output.log'), change: '1', project: 'owner/repo' };
-      process.env.HOME = box;
+      Object.assign(process.env, { HOME: box, PATH: `${path.dirname(daily)}:${before.PATH}` });
       let error = '';
       try { reviewLaunch.defaultRunExec(reviewLaunch.substitute(row.command, tokens, '考題用的複審指令').text, { record: { root: ROOT } }); } catch (e) { error = e.message; }
       const read = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : null);
-      return { error, started: read('started'), out: read('output.log'), tree: `${at('tree')}\n` };
+      return { error, started: read('started'), out: read('output.log'), frozen: `${at('tree')}\n${bin}\n` };
     } finally {
-      process.env.HOME = before;
+      Object.assign(process.env, before);
       fs.rmSync(box, { recursive: true, force: true });
     }
   };
   const ok = run({});
-  assert.deepEqual([ok.error, ok.started, ok.out], ['', ok.tree, verdict], '版本對、agy 正常結束：在審查樹起跑，標頭前的雜訊去掉');
+  assert.deepEqual([ok.error, ok.started, ok.out], ['', ok.frozen, verdict], '版本對、agy 正常結束：在審查樹起跑凍結的那一支，標頭前的雜訊去掉');
   const failed = run({ rc: 7 });
   assert.match(failed.error, /啟動指令退 7/u, 'agy 中途失敗，就算已經印出一份像樣的結論，整行也要失敗');
-  assert.deepEqual([failed.started, failed.out], [failed.tree, null], '失敗的場次不能留下結論檔');
-  for (const [name, ver, why] of [
+  assert.deepEqual([failed.started, failed.out], [failed.frozen, null], '失敗的場次不能留下結論檔');
+  for (const [name, ver, why, pinned] of [
+    ['凍結副本不在、PATH 後面有同版的日常 agy', undefined, /凍結的agy版本不對：查詢失敗/u, null],
+    ['凍結副本不能執行、PATH 後面有同版的日常 agy', undefined, /凍結的agy版本不對：查詢失敗/u, 0o644],
     ['別的版本', 'echo 9.9.9', /凍結的agy版本不對：9\.9\.9/u],
     ['查詢失敗、沒印東西', 'exit 7', /凍結的agy版本不對：查詢失敗/u],
     ['查詢成功、沒印東西', ':', /凍結的agy版本不對：/u],
     ['印對了但查詢失敗', `echo ${agyVersion}; exit 3`, /凍結的agy版本不對：查詢失敗/u],
     ['只有開頭像', `echo ${agyVersion}0`, /凍結的agy版本不對：/u],
+    ['前面多印一行', `echo 更新中; echo ${agyVersion}`, /凍結的agy版本不對：/u],
+    ['後面多印一行', `echo ${agyVersion}; echo 有新版`, /凍結的agy版本不對：有新版/u],
   ]) {
-    const r = run({ ver });
+    const r = run({ ver, pinned });
     assert.match(r.error, why, `${name}：要說出為什麼停`);
     assert.deepEqual([r.started, r.out], [null, null], `${name}：不能起跑`);
   }
