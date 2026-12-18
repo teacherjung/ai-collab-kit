@@ -406,7 +406,7 @@
     "why": "CI、推送前那道門、對外連線的範本"
    },
    {
-    "pattern": "^(tools|tests)/(forbidden-[a-z-]+|guard-copy[a-z-]*|canary-server|claude-pin|placement|settings-data)(\\.test)?\\.js$",
+    "pattern": "^(tools|tests)/(forbidden-[a-z-]+|guard-copy[a-z-]*|canary-server|claude-pin|antigravity-guard|placement|settings-data)(\\.test)?\\.js$",
     "scan": "掃",
     "why": "權限、金鑰：禁區清單與攔截器"
    },
@@ -500,8 +500,8 @@
     "^tests/.+\\.js$"
    ],
    "never": [
-    "^tools/(forbidden-tools|guard-copy|canary-server|claude-pin)\\.js$",
-    "^tests/(forbidden-tools|forbidden-defaults|guard-copy|guard-copy-claude|canary-server|claude-pin|placement)\\.test\\.js$",
+    "^tools/(forbidden-tools|guard-copy|canary-server|claude-pin|antigravity-guard)\\.js$",
+    "^tests/(forbidden-tools|forbidden-defaults|guard-copy|guard-copy-claude|canary-server|claude-pin|antigravity-guard|placement)\\.test\\.js$",
     "^tests/helpers/guard-rig\\.js$"
    ]
   }
