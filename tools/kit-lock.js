@@ -690,7 +690,7 @@ const rawPathOk = (p) => typeof p === 'string' && p !== '' && ![...p].some((c) =
  * 進錢的攔截器指紋的那幾個、Codex 全域層的接線範本、抽複本的 guard-copy.js、四份鉤子範本、測試鈕、空白範本（禁區清單的地板）。
  * 專案設定 A5 那一列點名的共用檔要都在這裡：考題拿這棵樹的設定核（套件與使用專案各跑一次）。
  */
-const GUARD_SHARED = [...new Set([...FINGERPRINT_SHARED, CODEX_TEMPLATE, 'tools/guard-copy.js', 'tools/claude-pin.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json'])];
+const GUARD_SHARED = [...new Set([...FINGERPRINT_SHARED, CODEX_TEMPLATE, 'tools/guard-copy.js', 'tools/claude-pin.js', 'tools/antigravity-guard.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json'])];
 const GUARD_PATTERN = /^templates\/hook-[^/]*\.json$/iu;
 const guarded = (p) => GUARD_PATTERN.test(p) || GUARD_SHARED.some((g) => g.toLowerCase() === p.toLowerCase());
 const A5_MARK = '改到禁區清單';

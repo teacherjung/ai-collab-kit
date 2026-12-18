@@ -176,7 +176,7 @@ default 是全專案預設路由；其餘識別值只供明列範圍。依裁示
 |---|---|---|
 | \^\(\\\.github\/\|package\(\-lock\)\?\\\.json\$\|\\\.node\-version\$\|\\\.gitignore\$\|tools\/package\\\.json\$\|tests\/package\\\.json\$\) | 掃 | 相依、CI |
 | \^templates\/\(ci\-github\\\.yml\|collab\-fields\-github\\\.yml\|pre\-push\|platform\-github\\\.json\)\$ | 掃 | CI、推送前那道門、對外連線的範本 |
-| \^\(tools\|tests\)\/\(forbidden\-\[a\-z\-\]\+\|guard\-copy\[a\-z\-\]\*\|canary\-server\|claude\-pin\|placement\|settings\-data\)\(\\\.test\)\?\\\.js\$ | 掃 | 權限、金鑰：禁區清單與攔截器 |
+| \^\(tools\|tests\)\/\(forbidden\-\[a\-z\-\]\+\|guard\-copy\[a\-z\-\]\*\|canary\-server\|claude\-pin\|antigravity\-guard\|placement\|settings\-data\)\(\\\.test\)\?\\\.js\$ | 掃 | 權限、金鑰：禁區清單與攔截器 |
 | \^templates\/\(hook\-\[\^\/\]\+\\\.json\|managed\-deny\-install\\\.md\|canary\-install\\\.md\)\$ | 掃 | 權限：攔截器的掛法與安裝手續 |
 | \^docs\/money\-guard\-\[\^\/\]\+\\\.md\$ | 掃 | 權限：錢的攔截器的判斷表 |
 | \^\(\(tools\|tests\)\/\(review\-launch\|preflight\|agy\-box\)\(\\\.test\)\?\\\.js\|kit\-only\/\) | 掃 | 隔離箱、送審與掃描的啟動 |
@@ -197,7 +197,7 @@ default 是全專案預設路由；其餘識別值只供明列範圍。依裁示
 
 - 整檔改什麼都收（正規式）：\^BACKLOG\\\.md\$、\^cases\/\[\^\/\]\+\\\.md\$、\^\(README\|MACHINES\|GLOSSARY\)\\\.md\$、\^manual\/\(handbook\|plain\)\\\.md\$
 - 只改註解才收（正規式；只認 // 開頭的整行註解，不收帶 @ 或工具指示的）：\^tools\/\.\+\\\.js\$、\^tests\/\.\+\\\.js\$
-- 一律不收（正規式；先比這一張）：\^tools\/\(forbidden\-tools\|guard\-copy\|canary\-server\|claude\-pin\)\\\.js\$、\^tests\/\(forbidden\-tools\|forbidden\-defaults\|guard\-copy\|guard\-copy\-claude\|canary\-server\|claude\-pin\|placement\)\\\.test\\\.js\$、\^tests\/helpers\/guard\-rig\\\.js\$
+- 一律不收（正規式；先比這一張）：\^tools\/\(forbidden\-tools\|guard\-copy\|canary\-server\|claude\-pin\|antigravity\-guard\)\\\.js\$、\^tests\/\(forbidden\-tools\|forbidden\-defaults\|guard\-copy\|guard\-copy\-claude\|canary\-server\|claude\-pin\|antigravity\-guard\|placement\)\\\.test\\\.js\$、\^tests\/helpers\/guard\-rig\\\.js\$
 
 ## 十一、複審者的模型與怎麼起（規矩 F1、F11；每個 AI 一列，換新模型改這裡——有釘值題的專案連釘值題一起改，套件倉庫自己的是 kit-only/settings-pin.test.js）
 
