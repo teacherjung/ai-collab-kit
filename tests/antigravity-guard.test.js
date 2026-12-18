@@ -56,7 +56,7 @@ const passed = (r, why) => assert.deepEqual([r.status, r.stdout], [0, '{}\n'], `
 test('①判斷跟共用那一支逐名相同：拒絕的理由一字不差、放行印 {}', () => withScratch((scratch) => {
   const { home, command } = rig(scratch);
   const seen = new Set();
-  for (const name of [DENIED, ALLOWED, CANARY, ...FAKE.deny, 'mcp__fakebroker__get_quote', 'mcp__nobody__get_thing', 'mcp__nobody__place_widget', 'mcp__other___x']) {
+  for (const name of [DENIED, ALLOWED, CANARY, ...FAKE.deny, 'mcp__fakebroker__get_quote', 'mcp__nobody__get_thing', 'mcp__nobody__place_widget']) {
     const expected = cli(JSON.stringify({ tool_name: name }), { forbidden: LIST }).output;
     const r = run(command, callOf(name), { home });
     seen.add(Boolean(expected));
@@ -74,6 +74,14 @@ test('②輸入怪的一律拒絕：壞 JSON、缺名字、會跟別的連接器
     { toolCall: { name: 'mcp_other_get_widget', args: {} } }, { toolCall: { name: ALLOWED, args: {} } }]) {
     denied(run(command, input, { home }), JSON.stringify(input));
   }
+  // 兩欄接起來會認錯連接器的（#174 掃描第 1 條）：陌生連接器把登記過的連接器塞進名字裡。前四個光看接起來的名字，共用的判斷會放行
+  const smuggled = [['evil', 'fakebroker__get_quote'], ['evil__fakebroker', 'get_quote'], ['foo', 'bar__create_order'], ['foo', '_create_order']];
+  const { home: home2, command: command2 } = rig(scratch, { forbidden: { ...LIST, safeServers: [...LIST.safeServers, 'foo__bar', 'foo_'] } });
+  for (const [server, tool] of smuggled) {
+    assert.equal(cli(JSON.stringify({ tool_name: `mcp__${server}__${tool}` }), { forbidden: { ...LIST, safeServers: [...LIST.safeServers, 'foo__bar', 'foo_'] } }).output, '', `${server}＋${tool}：接起來的名字共用判斷會放行（不放行的話這一題沒在守）`);
+    assert.match(denied(run(command2, call(server, tool), { home: home2 }), `${server}＋${tool}`), /接起來會認錯連接器/u);
+  }
+  for (const [server, tool] of [['other', '_x'], ['other', 'x_'], ['other', 'a__b'], ['a__b', 'x'], ['other', 7]]) assert.match(denied(run(command, call(server, tool), { home }), `${server}＋${tool}`), /接起來會認錯連接器/u);
   passed(run(command, callOf(ALLOWED), { home }), '對照：好的輸入照放');
 }));
 
@@ -112,7 +120,9 @@ test('③複本或執行環境壞掉一律拒絕，改回來就恢復', () => wi
 
 test('③-2 指紋對、攔截器自己壞掉（載入就崩、回怪東西、丟錯）一律拒絕', () => withScratch((scratch) => {
   const replace = (code) => ({ edit: (dir) => fs.writeFileSync(path.join(dir, 'tools', 'forbidden-tools.js'), code) });
-  for (const code of ['throw new Error("x")', 'process.exit(0)', 'module.exports={}', 'module.exports={cli:()=>({code:2,output:""})}', 'module.exports={cli:()=>({code:0,output:"x"})}', 'module.exports={cli(){throw 1}}']) {
+  for (const code of ['throw new Error("x")', 'process.exit(0)', 'module.exports={}', 'module.exports={cli:()=>({code:2,output:""})}', 'module.exports={cli:()=>({code:0,output:"x"})}', 'module.exports={cli(){throw 1}}',
+    'module.exports={cli:()=>({code:0})}', 'module.exports={cli:()=>({code:0,output:null})}', 'module.exports={cli:()=>({code:0,output:false})}',
+    ...['""', '7', 'null'].map((reason) => `module.exports={cli:()=>({code:0,output:JSON.stringify({hookSpecificOutput:{permissionDecisionReason:${reason}}})})}`)]) {
     const { home, command } = rig(scratch, replace(code));
     denied(run(command, callOf(ALLOWED), { home }), code);
   }
@@ -141,6 +151,8 @@ function runMain(args, opts) {
 function project(scratch, forbidden) {
   const root = fs.mkdtempSync(path.join(scratch, 'proj-'));
   fs.cpSync(path.join(KIT, 'tools'), path.join(root, 'tools'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'templates'));
+  fs.copyFileSync(path.join(KIT, guard.TEMPLATE_REL), path.join(root, guard.TEMPLATE_REL));
   fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({ forbidden }));
   return root;
 }
@@ -167,7 +179,7 @@ test('⑥--check：兩層都在而且擋得下測試鈕才退 0；缺一層、�
   const red = (re, why, r) => { const got = check(r); assert.equal(got.code, 1, why); assert.match(got.err, re, why); };
   const good = guard.hooksDoc(fp);
   const cliGood = { model: 'm', permissions: { deny: ['command(x)', guard.STATIC_DENY] } };
-  const green = (why) => { put(guard.HOOKS_REL, { ...good, 別人的鉤子: {} }); put(guard.CLI_SETTINGS_REL, cliGood); const got = check(); assert.equal(got.code, 0, `${why}：${got.err}`); };
+  const green = (why) => { put(guard.HOOKS_REL, good); put(guard.CLI_SETTINGS_REL, cliGood); const got = check(); assert.equal(got.code, 0, `${why}：${got.err}`); };
 
   red(/第一層（鉤子）沒裝[\s\S]*第二層（靜態拒絕）沒裝/u, '什麼都沒裝');
   green('都裝好');
@@ -179,7 +191,12 @@ test('⑥--check：兩層都在而且擋得下測試鈕才退 0；缺一層、�
   const name = guard.HOOK_NAME;
   for (const bad of [{ ...good[name], enabled: false }, JSON.parse(JSON.stringify(good[name]).replace('"timeout":60', '"timeout":1')), JSON.parse(JSON.stringify(good[name]).replace('; exit 0', '; exit 1')), { PreToolUse: [] }]) {
     put(guard.HOOKS_REL, { [name]: bad });
-    red(/不是逐字相同/u, JSON.stringify(bad).slice(0, 60));
+    red(/不是整份相同/u, JSON.stringify(bad).slice(0, 60));
+  }
+  // 寫壞的鍵會讓 Antigravity 整份不載入（實測：說明鍵一起貼進去，測試鈕就按得到），所以多任何一個鍵都不算裝好
+  for (const extra of [{ _說明: '字' }, { 別人的鉤子: {} }]) {
+    put(guard.HOOKS_REL, { ...extra, ...good });
+    red(/不是整份相同/u, `多一個鍵：${Object.keys(extra)}`);
   }
   put(guard.HOOKS_REL, 'not json');
   red(/第一層（鉤子）沒裝/u, '鉤子檔壞了');
@@ -195,6 +212,14 @@ test('⑥--check：兩層都在而且擋得下測試鈕才退 0；缺一層、�
   for (const rel of COPY_FILES) broken(`缺 ${rel}`, (r) => fs.unlinkSync(path.join(r, rel)));
   broken('清單沒填、但判斷程式不見了', (r) => fs.unlinkSync(path.join(r, 'tools', 'forbidden-tools.js')), { name: '未設定' });
   red(/釘的是別份清單/u, '這棵樹的清單改過', project(scratch, { ...LIST, deny: [...LIST.deny, 'mcp__other__new_thing'] }));
+  // 範本壞了：--check 紅、--line 退 2 而且標準輸出是空的
+  for (const text of [null, '{', '{}', JSON.stringify({ [name]: good[name] })]) {
+    const r = project(scratch, LIST);
+    if (text === null) fs.unlinkSync(path.join(r, guard.TEMPLATE_REL)); else fs.writeFileSync(path.join(r, guard.TEMPLATE_REL), text);
+    red(/範本/u, `範本壞了：${String(text).slice(0, 20)}`, r);
+    const line = runMain(['--line'], { root: r, home });
+    assert.deepEqual([line.code, line.out], [2, '']);
+  }
   fs.renameSync(copy, `${copy}x`);
   red(/沒有照清單擋下測試鈕/u, '複本不在：那一行全擋，但理由不是清單，驗收不算過');
   fs.renameSync(`${copy}x`, copy);
