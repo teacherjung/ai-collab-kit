@@ -13,7 +13,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const reviewLaunch = require('../tools/review-launch.js');
 
 const ROOT = path.join(__dirname, '..');
@@ -66,23 +65,56 @@ test('--agy-version 跟 Antigravity 列 verified 記的實測版本一致', SKIP
   assert.match(agyVersion, /^\d+\.\d+\.\d+$/u);
   assert.ok(row.verified.includes(`agy ${agyVersion}（`), '改了 --agy-version，就要在 Antigravity 列的 verified 記下那一版的實測');
   assert.ok(row.command.includes(`/agy-pinned/${agyVersion}:$PATH"`), '複審那一行用的凍結副本要跟掃描同一版：升級時兩條指令一起改');
-  // agy 會在背景把正在跑的那一份換成最新版：資料夾名是舊版、裡面卻是新版時，複審要在起跑前就停（掃描由隔離執行器核）
-  const gate = `cd "./$(agy --version | grep -vFx ${agyVersion} | sed 's/^/凍結的agy版本不對：/')"`;
-  assert.ok(row.command.includes(`:$PATH" && ${gate} && agy -p `), '複審那一行起跑前要核凍結副本真的是那一版');
-  // 實跑那一段：版本對＝留在原地往下走；不對＝cd 失敗、說出是哪一版、後面不跑
-  const run = (v) => spawnSync('/bin/sh', ['-c', `agy() { echo ${v}; }; ${gate} && echo 起跑`], { encoding: 'utf8', cwd: ROOT });
-  assert.equal(run(agyVersion).stdout, '起跑\n');
-  const wrong = run('9.9.9');
-  assert.notEqual(wrong.status, 0);
-  assert.equal(wrong.stdout, '');
-  assert.match(wrong.stderr, /凍結的agy版本不對：9\.9\.9/u);
+});
+
+test('Antigravity 複審那一行穿過正式執行入口實跑（假的 agy，不連外）：版本查不到或不對就不起跑、agy 失敗整行失敗又不留結論檔（套件 #175 r1）', SKIP, () => {
+  const { agyVersion } = reviewLaunch.parseAgyExecArgs(filledArgv().slice(3));
+  const verdict = '🤖 Antigravity｜來源：Antigravity CLI｜審 `abc1234`｜r1｜結論：通過\n內文\n未貼\n';
+  /** 家目錄換成暫存的，凍結資料夾裡放一支假 agy：查版本回 ver、退 verRc；真的起跑回「雜訊＋結論」、退 rc。 */
+  const run = ({ ver = `echo ${agyVersion}`, rc = 0 }) => {
+    const box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-command-')));
+    const before = process.env.HOME;
+    try {
+      const at = (name) => path.join(box, name);
+      const bin = path.join(box, '.local', 'share', 'ai-collab-kit', 'agy-pinned', agyVersion, 'agy');
+      for (const d of [path.dirname(bin), at('tree'), at('mutation')]) fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(at('prompt.md'), '提示');
+      fs.writeFileSync(at('say.txt'), `啟動雜訊\n${verdict}`);
+      fs.writeFileSync(bin, `#!/bin/sh\nif [ "$1" = --version ]; then ${ver}; exit; fi\npwd > '${at('started')}'\ncat '${at('say.txt')}'\nexit ${rc}\n`, { mode: 0o755 });
+      const tokens = { model: row.strongest, effort: row.maxEffort, reviewTree: at('tree'), mutationCopy: at('mutation'), promptFile: at('prompt.md'), outFile: at('output.log'), change: '1', project: 'owner/repo' };
+      process.env.HOME = box;
+      let error = '';
+      try { reviewLaunch.defaultRunExec(reviewLaunch.substitute(row.command, tokens, '考題用的複審指令').text, { record: { root: ROOT } }); } catch (e) { error = e.message; }
+      const read = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : null);
+      return { error, started: read('started'), out: read('output.log'), tree: `${at('tree')}\n` };
+    } finally {
+      process.env.HOME = before;
+      fs.rmSync(box, { recursive: true, force: true });
+    }
+  };
+  const ok = run({});
+  assert.deepEqual([ok.error, ok.started, ok.out], ['', ok.tree, verdict], '版本對、agy 正常結束：在審查樹起跑，標頭前的雜訊去掉');
+  const failed = run({ rc: 7 });
+  assert.match(failed.error, /啟動指令退 7/u, 'agy 中途失敗，就算已經印出一份像樣的結論，整行也要失敗');
+  assert.deepEqual([failed.started, failed.out], [failed.tree, null], '失敗的場次不能留下結論檔');
+  for (const [name, ver, why] of [
+    ['別的版本', 'echo 9.9.9', /凍結的agy版本不對：9\.9\.9/u],
+    ['查詢失敗、沒印東西', 'exit 7', /凍結的agy版本不對：查詢失敗/u],
+    ['查詢成功、沒印東西', ':', /凍結的agy版本不對：/u],
+    ['印對了但查詢失敗', `echo ${agyVersion}; exit 3`, /凍結的agy版本不對：查詢失敗/u],
+    ['只有開頭像', `echo ${agyVersion}0`, /凍結的agy版本不對：/u],
+  ]) {
+    const r = run({ ver });
+    assert.match(r.error, why, `${name}：要說出為什麼停`);
+    assert.deepEqual([r.started, r.out], [null, null], `${name}：不能起跑`);
+  }
 });
 
 test('Antigravity 正式複審：用 agy 自帶的沙箱、關掉自動模式、放行與拒絕清單逐項釘死', SKIP, () => {
   const cmd = row.command;
   assert.equal(reviewLaunch.isScanOnlyReviewer(settings, row), false);
   assert.ok(cmd.startsWith('cd {reviewTree} && '), '先切到審查樹');
-  for (const part of [' --sandbox ', ' --no-server ', ' --add-dir {mutationCopy} ', ' < /dev/null ', "| sed -n '/^🤖 /,$p' > {outFile}"]) assert.ok(cmd.includes(part), `複審指令要帶「${part}」`);
+  for (const part of [' --sandbox ', ' --no-server ', ' --add-dir {mutationCopy} ', ' < /dev/null > {outFile}.raw && ']) assert.ok(cmd.includes(part), `複審指令要帶「${part}」`);
   assert.doesNotMatch(cmd, /--dangerously-skip-permissions/u);
   // 照殼的規則還原 --settings 那一段：把接在單引號外面的 "$(…)"、"$HOME" 換成固定字，再當 JSON 讀
   const raw = /--settings '(.*)' < \/dev\/null/u.exec(cmd)[1]
