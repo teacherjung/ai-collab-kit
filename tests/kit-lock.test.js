@@ -744,7 +744,7 @@ test('--route：同步那一支怎麼分段審（流程簡化④）——受審�
   assert.deepEqual(later.lines, light.lines, '主幹往前不影響共用段的判法');
   assert.deepEqual(go(files('tools/a.js', 'kit-lock.json', 'lib/own.js')).lines, ['共用檔走法：分段——共用段不逐檔審（掃不掃照掃描表）；專案自己的 1 個檔照一般流程審：lib/own.js', proof]);
   assert.match(go(files('tools/a.js', 'kit-lock.json', '.github/workflows/collab-fields.yml')).lines[0], /^共用檔走法：一般流程——專案自己的檔裡有雲端設定（\.github\/workflows\/collab-fields\.yml）：印這一行的雲端被這一支改過/u);
-  for (const g of ['tools/forbidden-tools.js', 'tools/settings-data.js', 'tools/package.json', 'tools/guard-copy.js', 'tools/claude-pin.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json', 'templates/hook-claude.json', 'templates/hook-codex-global.json', 'Templates/Hook-New.json']) {
+  for (const g of ['tools/forbidden-tools.js', 'tools/settings-data.js', 'tools/package.json', 'tools/guard-copy.js', 'tools/claude-pin.js', 'tools/antigravity-guard.js', 'tools/canary-server.js', 'tests/helpers/unfilled-settings.json', 'templates/hook-claude.json', 'templates/hook-codex-global.json', 'templates/hook-antigravity-global.json', 'Templates/Hook-New.json']) {
     const guarded = go(files(g, 'kit-lock.json'));
     assert.equal(guarded.code, 0, g);
     assert.equal(guarded.lines[0], `共用檔走法：一般流程——動到錢的攔截器的檔（${g}）：照一般流程審、照掃描表掃`, `${g}：${guarded.lines.join('\n')}`);
