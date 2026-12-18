@@ -1,11 +1,10 @@
-// 套件倉庫自己的掃描者 Antigravity（agy）的設定考題（擁有者 2026-12-09 指示掃描全部改用 Antigravity 的 Gemini Neon 最高推理；
-// 同日選 a：先替 agy 做隔離箱，#141 ⚖️ 7554390476）。
+// 套件倉庫自己的 Antigravity（agy）那一列的設定考題：掃描走隔離箱（擁有者 2026-12-09 選 a，#141 ⚖️ 7554390476；
+// 2026-12-18 起預設掃描者改 Codex，箱子保留、用 --scanner Antigravity 指名），複審用 agy 自帶的沙箱（擁有者 2026-12-18）。
 //
 // 為什麼住 kit-only/：釘的是套件倉庫自己的掃描者設定，搬進別的專案就釘到錯的值（同 kit-only/settings-pin.test.js 檔頭）。
 // 為什麼要釘：Antigravity 的掃描指令要是改回直接起 agy、不經 --agy-exec，產生器與其他設定考題都照樣綠，隔離箱卻整個不見；
 // --agy-version 改了卻沒記實測，箱子的放行範圍就對著沒量過的版本。隔離箱本身的行為由 tests/agy-box.test.js 守。
-// 掃描指令在設定裡有兩份（那一列的 scanCommand、scanner.command）：釘隔離箱的幾題讀那一列的，預設那一份靠「逐字相同」那一句接上，
-// 換掃描者之後這幾題照樣守著留下來的那一份（理財 FIN-076）。
+// 釘隔離箱的幾題讀那一列自己的 scanCommand：它不是預設掃描者，這幾題照樣守著留下來的那一份（理財 FIN-076）。
 // 本檔不守的：agy 權限引擎在執行期是否照單次設定擋、網路搜尋——那些是實測與已登記的限制，
 // 記在 settings.json 的 reviewers「Antigravity」列 verified／promptOnly，不是考題。
 'use strict';
@@ -22,7 +21,6 @@ const settings = JSON.parse(fs.readFileSync(path.join(ROOT, 'settings.json'), 'u
 const IN_KIT = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).name === 'ai-collab-kit';
 const SKIP = { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套件自己的掃描者' };
 const row = (settings.reviewers || []).find((r) => r && r.participant === 'Antigravity');
-const scanCommand = settings.scanner && settings.scanner.command;
 
 /** 用正式的 substitute 與 splitCommandArgs 填好、拆好 Antigravity 那一列的掃描指令（跟 --scan --run 走的同一條路）。 */
 function filledArgv() {
@@ -30,33 +28,29 @@ function filledArgv() {
   return reviewLaunch.splitCommandArgs(reviewLaunch.substitute(row.scanCommand, tokens, '考題用的掃描指令').text, '考題用的掃描指令');
 }
 
-test('Antigravity 是預設掃描者：登記、來源字串、產生器解析；Grok 已退役、指名就拒', SKIP, () => {
+test('Antigravity 那一列：登記、來源字串、--scanner 指名時解得出它自己那一份；Grok 已退役、指名就拒', SKIP, () => {
   assert.ok(row, 'settings.json 的 reviewers 缺 Antigravity 列');
   const who = settings.participants.find((p) => p.id === 'Antigravity');
   assert.ok(who && who.account === 'teacherjung', 'participants 要登記 Antigravity 與貼文帳號');
-  assert.ok(settings.sources.some((s) => s.string === 'Antigravity CLI'), 'sources 要登記「Antigravity CLI」，掃描標頭的來源字串才認得');
+  assert.ok(settings.sources.some((s) => s.string === 'Antigravity CLI'), 'sources 要登記「Antigravity CLI」，標頭的來源字串才認得');
   assert.equal(row.source, 'Antigravity CLI');
   assert.deepEqual(reviewLaunch.templateProblems(settings), []);
 
   const usable = settings.participants.map((p) => p.id);
-  for (const arg of [undefined, 'Antigravity']) {
-    const spec = reviewLaunch.resolveScannerSpec(settings, arg, usable);
-    assert.equal(spec.scanner, 'Antigravity', `--scanner ${arg}`);
-    assert.equal(spec.origin, 'scanner', '不帶 --scanner 與帶 --scanner Antigravity 都要用 scanner 那一份');
-    assert.equal(spec.strongest, 'gemini-4-neon-xhigh');
-    // gemini-4-neon-xhigh 配 --effort max 時 agy 直接報錯退出（理財 2026-12-07 實測），所以最高推理登記 xhigh
-    assert.equal(spec.maxEffort, 'xhigh');
-    assert.equal(spec.command, scanCommand);
-  }
-  // 掃描指令在那一列的 scanCommand 與 scanner.command 各一份：這裡直接比對、不經設定檢查（設定檢查那條規則哪天沒接上，這一句照樣紅）
-  assert.equal(row.scanCommand, scanCommand, 'Antigravity 列的 scanCommand 要跟 scanner.command 逐字相同（改 --agy-version 時兩處一起改）');
+  assert.equal(reviewLaunch.resolveScannerSpec(settings, undefined, usable).scanner, 'Codex', '不帶 --scanner 用預設那一位');
+  const spec = reviewLaunch.resolveScannerSpec(settings, 'Antigravity', usable);
+  // gemini-4-neon-xhigh 配 --effort max 時 agy 直接報錯退出（理財 2026-12-07 實測），所以最高推理登記 xhigh
+  assert.deepEqual([spec.scanner, spec.origin, spec.strongest, spec.maxEffort, spec.source, spec.command],
+    ['Antigravity', 'reviewers', 'gemini-4-neon-xhigh', 'xhigh', 'Antigravity CLI', row.scanCommand]);
+  // 它不是預設掃描者，人讀的設定頁也要看得到它怎麼起掃描（tools/build-settings.js 另印的那一張）
+  assert.match(fs.readFileSync(path.join(ROOT, 'PROJECT-SETTINGS.md'), 'utf8'), /它當掃描者時的啟動指令樣板[^\n]*\n\|---\|---\|\n(?:\|[^\n]*\n)*\| Antigravity \| node tools/u);
   // Grok 座位 2026-12-16 起退役、2026-12-17 拆掉 reviewers 那一列（停損線配套②）：--scanner Grok 要明確被拒
   assert.throws(() => reviewLaunch.resolveScannerSpec(settings, 'Grok', usable), /--scanner 給的「Grok」是已退役的 Grok 座位/u);
 });
 
 test('Antigravity 掃描指令：經 --agy-exec 隔離箱起；填好、拆好之後執行器的參數解析收得下', SKIP, () => {
   const argv = filledArgv();
-  assert.deepEqual(argv.slice(0, 3), ['node', 'tools/review-launch.js', '--agy-exec'], '預設掃描指令要經 --agy-exec 隔離箱');
+  assert.deepEqual(argv.slice(0, 3), ['node', 'tools/review-launch.js', '--agy-exec'], '掃描指令要經 --agy-exec 隔離箱');
   const parsed = reviewLaunch.parseAgyExecArgs(argv.slice(3));
   assert.equal(parsed.error, undefined, parsed.error);
   assert.equal(parsed.mode, 'scan');
@@ -71,34 +65,42 @@ test('--agy-version 跟 Antigravity 列 verified 記的實測版本一致', SKIP
   const { agyVersion } = reviewLaunch.parseAgyExecArgs(filledArgv().slice(3));
   assert.match(agyVersion, /^\d+\.\d+\.\d+$/u);
   assert.ok(row.verified.includes(`agy ${agyVersion}（`), '改了 --agy-version，就要在 Antigravity 列的 verified 記下那一版的實測');
+  assert.ok(row.command.includes(`/agy-pinned/${agyVersion}:$PATH"`), '複審那一行用的凍結副本要跟掃描同一版：升級時兩條指令一起改');
 });
 
-test('Antigravity 正式複審：複審指令刻意未設定，送審產生器開樹、問平台之前就拒絕', SKIP, () => {
-  assert.equal(row.command, '未設定', '擁有者只授權掃描：複審指令留「未設定」，要改成可複審得先有擁有者的指示');
-  assert.equal(reviewLaunch.isScanOnlyReviewer(settings, row), true);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-review-refuse-'));
-  try {
-    const asked = [];
-    assert.throws(
-      () => reviewLaunch.launch('1', 'Antigravity', { settings, dir, platform: { ask: (op) => { asked.push(op); throw new Error('不該問平台'); } } }),
-      (e) => e instanceof reviewLaunch.LaunchError && /只登記為掃描者/u.test(e.message),
-    );
-    assert.deepEqual(asked, [], '拒絕要在問平台之前');
-    assert.deepEqual(fs.readdirSync(dir), [], '拒絕要在開任何樹、寫任何檔之前');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+test('Antigravity 正式複審：用 agy 自帶的沙箱、關掉自動模式、放行與拒絕清單逐項釘死', SKIP, () => {
+  const cmd = row.command;
+  assert.equal(reviewLaunch.isScanOnlyReviewer(settings, row), false);
+  assert.ok(cmd.startsWith('cd {reviewTree} && '), '先切到審查樹');
+  for (const part of [' --sandbox ', ' --no-server ', ' --add-dir {mutationCopy} ', ' < /dev/null ', "| sed -n '/^🤖 /,$p' > {outFile}"]) assert.ok(cmd.includes(part), `複審指令要帶「${part}」`);
+  assert.doesNotMatch(cmd, /--dangerously-skip-permissions/u);
+  // 照殼的規則還原 --settings 那一段：把接在單引號外面的 "$(…)"、"$HOME" 換成固定字，再當 JSON 讀
+  const raw = /--settings '(.*)' < \/dev\/null/u.exec(cmd)[1]
+    .replace(`'"$(git rev-parse --path-format=absolute --git-common-dir)"'`, '<主倉庫.git>')
+    .replace(`'"$(git -C {mutationCopy} rev-parse --absolute-git-dir)"'`, '<副本的git目錄>')
+    .replaceAll(`'"$HOME"'`, '<家目錄>');
+  const st = JSON.parse(raw);
+  // agentMode 留空＝關掉自動模式：留著預設值，模型自己要求跳出沙箱的指令會被自動放行（2026-12-18 實測）
+  assert.deepEqual([st.agentMode, st.enableTerminalSandbox, st.toolPermission, st.trustedWorkspaces], ['', true, 'proceed-in-sandbox', ['{reviewTree}', '{mutationCopy}']]);
+  assert.deepEqual(st.permissions.allow, ['read_file({reviewTree})', 'read_file({mutationCopy})', 'read_file(<主倉庫.git>)', 'write_file({mutationCopy})', 'write_file(<副本的git目錄>)',
+    ...['pr view', 'pr diff', 'pr checks', 'run view', 'run list'].map((c) => `command(gh ${c})`)], '放行清單：寫只有突變副本與它的 git 目錄，沙箱外只有五條 gh 唯讀查詢');
+  assert.deepEqual(st.permissions.deny, ['write_file({reviewTree})', 'read_file(<家目錄>/Library)', 'read_file(<家目錄>/.gemini)', 'mcp(*)', 'execute_url(*)', 'read_url(*)',
+    ...['gh pr comment', 'gh pr review', 'gh pr edit', 'gh pr ready', 'gh pr close', 'gh pr merge', 'gh api', 'git commit', 'git push'].map((c) => `command(${c})`)], '拒絕清單：連接器工具一律拒（禁區第二層）、不准自己貼留言或合併');
 });
 
 test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱、查專用登入', SKIP, () => {
   const { checkSeats } = require('../tools/preflight.js');
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-preflight-home-')));
   try {
-    const agyVersion = /--agy-version (\d+\.\d+\.\d+)/u.exec(settings.scanner.command)[1];
+    const agyVersion = /--agy-version (\d+\.\d+\.\d+)/u.exec(row.scanCommand)[1];
     const agyBin = reviewLaunch.agyPinnedBin(agyVersion, home);
     const loginFile = path.join(home, reviewLaunch.AGY_LOGIN_HOME_REL, reviewLaunch.AGY_TOKEN_REL);
     fs.mkdirSync(path.dirname(agyBin), { recursive: true });
     fs.writeFileSync(agyBin, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+    // 複審那一行寫的是 agy（前面把凍結副本排進 PATH）：體檢不解讀 PATH，找的是日常那一支
+    const daily = path.join(home, '.local', 'bin', 'agy');
+    fs.mkdirSync(path.dirname(daily), { recursive: true });
+    fs.writeFileSync(daily, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
     const seatOf = (res) => res.seats.find((x) => x.participant === 'Antigravity');
     const opts = { env: { PATH: '/usr/bin:/bin' }, homedir: home };
     // 登入還沒做：體檢要點名缺的是箱子專用登入
@@ -109,7 +111,7 @@ test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱�
     fs.writeFileSync(loginFile, 'synthetic', { mode: 0o600 });
     const after = checkSeats(settings, opts);
     assert.equal(seatOf(after).ok, true);
-    assert.equal(seatOf(after).binPath, agyBin, '查的是隔離執行器會起的那一支 agy（登記那一版的凍結副本）');
+    assert.equal(seatOf(after).binPath, `${daily}、${agyBin}`, '掃描查的是隔離執行器會起的那一支 agy（登記那一版的凍結副本）');
     assert.match(after.lines.join('\n'), /Antigravity[^\n]*箱子專用登入就緒/u);
 
   } finally {
@@ -117,22 +119,12 @@ test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱�
   }
 });
 
-test('換預設掃描者、停掃之後（記憶體裡改真設定、不寫檔）：Antigravity 照樣是只做掃描、設定檢查沒有問題；換掃描者後指名它解出來的跟換之前預設那一份相同，停掃後照舊拒絕（理財 FIN-076）', SKIP, () => {
+test('預設掃描者換回 Antigravity、停掃（記憶體裡改真設定、不寫檔）：換回去解出來的跟現在指名它的同一份、設定檢查沒有問題；停掃後指名也拒絕（理財 FIN-076）', SKIP, () => {
   const usable = settings.participants.map((p) => p.id);
-  const before = reviewLaunch.resolveScannerSpec(settings, undefined, usable);
-  const claude = (settings.reviewers || []).find((r) => r && r.participant === 'Claude');
-  assert.ok(claude, '換掃描者要用 Claude 那一列');
-  const switched = {
-    ...settings,
-    scanner: { ...settings.scanner, participant: 'Claude', tool: 'Claude CLI', source: claude.source, strongest: claude.strongest, maxEffort: claude.maxEffort, command: reviewLaunch.deriveScanCommand(claude.command) },
-  };
-  assert.equal(reviewLaunch.resolveScannerSpec(switched, undefined, usable).scanner, 'Claude', '前提：不帶 --scanner 解出來的已換成 Claude');
-  assert.equal(reviewLaunch.isScanOnlyReviewer(switched, row), true);
-  assert.deepEqual(reviewLaunch.templateProblems(switched), []);
-  const named = reviewLaunch.resolveScannerSpec(switched, 'Antigravity', usable);
-  for (const k of ['command', 'strongest', 'maxEffort', 'source']) {
-    assert.equal(named[k], before[k], `換掃描者後 --scanner Antigravity 的 ${k} 要跟換之前預設那一份相同`);
-  }
+  const named = reviewLaunch.resolveScannerSpec(settings, 'Antigravity', usable);
+  const back = { ...settings, scanner: { ...settings.scanner, participant: 'Antigravity', source: row.source, strongest: row.strongest, maxEffort: row.maxEffort, command: row.scanCommand } };
+  assert.deepEqual(reviewLaunch.templateProblems(back), []);
+  assert.deepEqual({ ...reviewLaunch.resolveScannerSpec(back, undefined, usable), origin: '' }, { ...named, origin: '' });
   // 兩種停掃寫法（scanner.tool 或 scanner.participant 填「無」）：指名 Antigravity 都拒絕（套件 #149 r1 R1）
   const stopForms = {
     'tool 填「無」': { ...settings.scanner, tool: '無' },
@@ -140,7 +132,6 @@ test('換預設掃描者、停掃之後（記憶體裡改真設定、不寫檔�
   };
   for (const [form, scanner] of Object.entries(stopForms)) {
     const stopped = { ...settings, scanner };
-    assert.equal(reviewLaunch.isScanOnlyReviewer(stopped, row), true, form);
     assert.deepEqual(reviewLaunch.templateProblems(stopped), [], form);
     assert.throws(() => reviewLaunch.resolveScannerSpec(stopped, 'Antigravity', usable), /本專案沒有設定掃描者/u, `停掃（${form}）後指名 Antigravity 照舊拒絕`);
   }

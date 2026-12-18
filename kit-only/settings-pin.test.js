@@ -37,7 +37,8 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
     ['owner-only', 'William', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
     ['owner-delegated', 'Fable', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
   ]);
-  assert.deepEqual(s.defaultDivision, { implementer: 'Claude', reviewer: 'Codex' });
+  // 擁有者 2026-12-18：新任務 Claude 實作、Antigravity 複審、Codex 掃描
+  assert.deepEqual(s.defaultDivision, { implementer: 'Claude', reviewer: 'Antigravity' });
   assert.equal(s.platform.name, 'GitHub');
   assert.equal(s.platform.project, 'teacherjung/ai-collab-kit');
   assert.deepEqual(s.platform.clearEnv, ['GH_REPO', 'GH_HOST']);
@@ -60,19 +61,13 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.equal(s.acceptance.unknownTier, '免驗收');
   assert.deepEqual(s.acceptance.families, [{ pattern: '^', tier: '免驗收' }]);
   // 掃描：統一由 tools/review-launch.js --scan / --scan-post / --scan-close 管生命週期
-  // 擁有者 2026-12-09 指示掃描全部改用 Antigravity 的 Gemini Neon 最高推理（AGENTS.md 常設指示）；
-  // gemini-4-neon-xhigh 配 max 會報錯退出（理財 2026-12-07 實測），所以最高推理登記 xhigh。指令的細項由 kit-only/antigravity-scan-settings.test.js 釘。
-  assert.equal(s.scanner.participant, 'Antigravity');
-  assert.equal(s.scanner.strongest, 'gemini-4-neon-xhigh');
-  assert.equal(s.scanner.maxEffort, 'xhigh');
-  assert.equal(s.scanner.source, 'Antigravity CLI');
+  // 擁有者 2026-12-18 指示 Codex 掃描（AGENTS.md 常設指示）；Antigravity 的隔離箱保留、用 --scanner 指名，細項由 kit-only/antigravity-scan-settings.test.js 釘
+  assert.deepEqual([s.scanner.participant, s.scanner.strongest, s.scanner.maxEffort, s.scanner.source], ['Codex', 'gpt-6-astra', 'max', 'codex CLI']);
   assert.equal(s.scanner.isolation, undefined, '不再設定 scanner.isolation');
   assert.ok(s.scanner.tool.includes('node tools/review-launch.js --scan <編號>'), '掃描入口統一為 review-launch.js --scan');
-  assert.equal(
-    s.scanner.command,
-    'node tools/review-launch.js --agy-exec --mode scan --cwd {scanTree} --model {model} --reasoning-effort {effort} --prompt-file {promptFile} --out {outFile} --agy-version 1.5.32',
-    '預設掃描指令走 --agy-exec 隔離箱（擁有者 2026-12-09 選 a）；--agy-version 是實測過的那一版',
-  );
+  const codexScan = `codex exec -m {model} -c model_reasoning_effort='"{effort}"' -c approval_policy='"never"' -s read-only -C {scanTree} -o {outFile} - < {promptFile}`;
+  assert.equal(s.scanner.command, codexScan, '預設掃描指令＝codex exec 的唯讀沙箱：換成 workspace-write 就寫得進掃描樹');
+  assert.equal(s.reviewers.find((r) => r.participant === 'Codex').scanCommand, codexScan, 'Codex 列的 scanCommand 跟 scanner.command 逐字相同');
   // Grok 座位 2026-12-16 起退役（擁有者「不要Grok這個座位了」）、2026-12-17 拆掉 reviewers 那一列（停損線配套②）：
   // 指名它複審或掃描都要在動到平台之前就被拒——只拆掉指令不夠，要明確拒收（BACKLOG 那一條的要求）
   const rl = require('../tools/review-launch.js');
