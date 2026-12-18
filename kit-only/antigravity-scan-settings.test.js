@@ -1,7 +1,7 @@
 // 套件倉庫自己的 Antigravity（agy）那一列的設定考題：掃描走隔離箱（擁有者 2026-12-09 選 a，#141 ⚖️ 7554390476；
 // 2026-12-18 起預設掃描者改 Codex，箱子保留、用 --scanner Antigravity 指名），複審用 agy 自帶的沙箱（擁有者 2026-12-18）。
 //
-// 為什麼住 kit-only/：釘的是套件倉庫自己的掃描者設定，搬進別的專案就釘到錯的值（同 kit-only/settings-pin.test.js 檔頭）。
+// 為什麼住 kit-only/：釘的是套件倉庫自己的 Antigravity 座位設定，搬進別的專案就釘到錯的值（同 kit-only/settings-pin.test.js 檔頭）。
 // 為什麼要釘：Antigravity 的掃描指令要是改回直接起 agy、不經 --agy-exec，產生器與其他設定考題都照樣綠，隔離箱卻整個不見；
 // --agy-version 改了卻沒記實測，箱子的放行範圍就對著沒量過的版本。隔離箱本身的行為由 tests/agy-box.test.js 守。
 // 釘隔離箱的幾題讀那一列自己的 scanCommand：它不是預設掃描者，這幾題照樣守著留下來的那一份（理財 FIN-076）。
@@ -13,13 +13,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const reviewLaunch = require('../tools/review-launch.js');
+const { gitEnv } = require('../tools/git-env.js');
 
 const ROOT = path.join(__dirname, '..');
 const settings = JSON.parse(fs.readFileSync(path.join(ROOT, 'settings.json'), 'utf8'));
 const IN_KIT = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).name === 'ai-collab-kit';
-const SKIP = { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套件自己的掃描者' };
+const SKIP = { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套件自己的 Antigravity 座位' };
 const row = (settings.reviewers || []).find((r) => r && r.participant === 'Antigravity');
+const AGY_VERSION = (/--agy-version (\d+\.\d+\.\d+)/u.exec((row && row.scanCommand) || '') || [])[1];
 
 /** 用正式的 substitute 與 splitCommandArgs 填好、拆好 Antigravity 那一列的掃描指令（跟 --scan --run 走的同一條路）。 */
 function filledArgv() {
@@ -64,76 +67,82 @@ test('--agy-version 跟 Antigravity 列 verified 記的實測版本一致', SKIP
   const { agyVersion } = reviewLaunch.parseAgyExecArgs(filledArgv().slice(3));
   assert.match(agyVersion, /^\d+\.\d+\.\d+$/u);
   assert.ok(row.verified.includes(`agy ${agyVersion}（`), '改了 --agy-version，就要在 Antigravity 列的 verified 記下那一版的實測');
-  assert.ok(row.command.includes(`/agy-pinned/${agyVersion}" && export PATH="$AGY_PIN:$PATH" && `), '複審那一行用的凍結副本要跟掃描同一版：升級時兩條指令一起改');
+  assert.ok(row.command.includes(` AGY_PIN="$HOME/.local/share/ai-collab-kit/agy-pinned/${agyVersion}" `), '複審那一行用的凍結副本要跟掃描同一版：升級時兩條指令一起改');
 });
 
-test('Antigravity 複審那一行穿過正式執行入口實跑（假的 agy，不連外）：凍結副本不在、版本查不到或不對就不起跑，agy 失敗整行失敗又不留結論檔（套件 #175 r1、r2）', SKIP, () => {
-  const { agyVersion } = reviewLaunch.parseAgyExecArgs(filledArgv().slice(3));
-  const verdict = '🤖 Antigravity｜來源：Antigravity CLI｜審 `abc1234`｜r1｜結論：通過\n內文\n未貼\n';
-  /** 家目錄換成暫存的，凍結資料夾裡放一支假 agy（PATH 後面另有一支同版的日常 agy）：查版本跑 ver；真的起跑印「雜訊＋結論」、退 rc。 */
-  const run = ({ ver = `echo ${agyVersion}`, rc = 0, pinned = 0o755 }) => {
-    const box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-command-')));
-    const before = { HOME: process.env.HOME, PATH: process.env.PATH };
-    try {
-      const at = (name) => path.join(box, name);
-      const bin = path.join(box, '.local', 'share', 'ai-collab-kit', 'agy-pinned', agyVersion, 'agy');
-      const daily = path.join(box, 'daily', 'agy');
-      for (const d of [path.dirname(bin), path.dirname(daily), at('tree'), at('mutation')]) fs.mkdirSync(d, { recursive: true });
-      fs.writeFileSync(at('prompt.md'), '提示');
-      fs.writeFileSync(at('say.txt'), `啟動雜訊\n${verdict}`);
-      const fake = `#!/bin/sh\nif [ "$1" = --version ]; then ${ver}; exit; fi\n{ pwd; echo "$0"; } > '${at('started')}'\ncat '${at('say.txt')}'\nexit ${rc}\n`;
-      if (pinned !== null) fs.writeFileSync(bin, fake, { mode: pinned });
-      fs.writeFileSync(daily, fake, { mode: 0o755 });
-      const tokens = { model: row.strongest, effort: row.maxEffort, reviewTree: at('tree'), mutationCopy: at('mutation'), promptFile: at('prompt.md'), outFile: at('output.log'), change: '1', project: 'owner/repo' };
-      Object.assign(process.env, { HOME: box, PATH: `${path.dirname(daily)}:${before.PATH}` });
-      let error = '';
-      try { reviewLaunch.defaultRunExec(reviewLaunch.substitute(row.command, tokens, '考題用的複審指令').text, { record: { root: ROOT } }); } catch (e) { error = e.message; }
-      const read = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : null);
-      return { error, started: read('started'), out: read('output.log'), frozen: `${at('tree')}\n${bin}\n` };
-    } finally {
-      Object.assign(process.env, before);
-      fs.rmSync(box, { recursive: true, force: true });
-    }
-  };
-  const ok = run({});
-  assert.deepEqual([ok.error, ok.started, ok.out], ['', ok.frozen, verdict], '版本對、agy 正常結束：在審查樹起跑凍結的那一支，標頭前的雜訊去掉');
-  const failed = run({ rc: 7 });
+/**
+ * 把 Antigravity 複審那一行填好，交給正式執行入口 defaultRunExec 跑（不連外、不碰真的 agy）。
+ * 家目錄換成暫存的，凍結資料夾裡放一支假 agy，PATH 後面另有一支同版的日常 agy：查版本跑 ver；真的起跑就記下在哪裡、
+ * 跑的是哪一支、收到什麼 --settings，印 say、退 rc。審查樹與突變副本是真的 git 倉庫（git: false＝普通資料夾）。
+ */
+function runReview({ ver, rc = 0, pinned = 0o755, say, git = true }) {
+  const box = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ack-agy-command-')));
+  const before = { HOME: process.env.HOME, PATH: process.env.PATH };
+  const at = (name) => path.join(box, name);
+  const bin = path.join(box, '.local', 'share', 'ai-collab-kit', 'agy-pinned', AGY_VERSION, 'agy');
+  const daily = path.join(box, 'daily', 'agy');
+  try {
+    for (const d of [path.dirname(bin), path.dirname(daily), at('tree'), at('mutation')]) fs.mkdirSync(d, { recursive: true });
+    if (git) for (const d of ['tree', 'mutation']) assert.equal(spawnSync('git', ['init', '-q', at(d)], { env: gitEnv() }).status, 0);
+    fs.writeFileSync(at('prompt.md'), '提示');
+    fs.writeFileSync(at('say.txt'), say);
+    const fake = `#!/bin/sh\nif [ "$1" = --version ]; then ${ver}; exit; fi\n{ pwd; echo "$0"; } > '${at('started')}'\nwhile [ $# -gt 0 ]; do if [ "$1" = --settings ]; then printf %s "$2" > '${at('settings.json')}'; fi; shift; done\ncat '${at('say.txt')}'\nexit ${rc}\n`;
+    if (pinned !== null) fs.writeFileSync(bin, fake, { mode: pinned });
+    fs.writeFileSync(daily, fake, { mode: 0o755 });
+    const tokens = { model: row.strongest, effort: row.maxEffort, reviewTree: at('tree'), mutationCopy: at('mutation'), promptFile: at('prompt.md'), outFile: at('output.log'), change: '1', project: 'owner/repo' };
+    Object.assign(process.env, { HOME: box, PATH: `${path.dirname(daily)}:${before.PATH}` });
+    let error = '';
+    try { reviewLaunch.defaultRunExec(reviewLaunch.substitute(row.command, tokens, '考題用的複審指令').text, { record: { root: ROOT } }); } catch (e) { error = e.message; }
+    const read = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : null);
+    return { error, started: read('started'), out: read('output.log'), settings: read('settings.json'), box, frozen: `${at('tree')}\n${bin}\n` };
+  } finally {
+    Object.assign(process.env, before);
+    fs.rmSync(box, { recursive: true, force: true });
+  }
+}
+const VERDICT = '🤖 Antigravity｜來源：Antigravity CLI｜審 `abc1234`｜r1｜結論：通過\n內文\n未貼\n';
+const SAME = `echo ${AGY_VERSION}`;
+
+test('Antigravity 複審那一行穿過正式執行入口實跑（假的 agy，不連外）：凍結副本不在、版本查不到或不對就不起跑，agy 失敗整行失敗又不留結論檔（套件 #175 r1、r2、掃描）', SKIP, () => {
+  for (const verdict of [VERDICT, VERDICT.replace(/^(.*)\n/u, '**$1**\n')]) {
+    const ok = runReview({ ver: SAME, say: `啟動雜訊\n${verdict}` });
+    assert.deepEqual([ok.error, ok.started, ok.out], ['', ok.frozen, verdict], '版本對、agy 正常結束：在審查樹起跑凍結的那一支，標頭前的雜訊去掉（標頭加粗也認得，跟結論閘一致）');
+  }
+  const failed = runReview({ ver: SAME, say: VERDICT, rc: 7 });
   assert.match(failed.error, /啟動指令退 7/u, 'agy 中途失敗，就算已經印出一份像樣的結論，整行也要失敗');
   assert.deepEqual([failed.started, failed.out], [failed.frozen, null], '失敗的場次不能留下結論檔');
-  for (const [name, ver, why, pinned] of [
-    ['凍結副本不在、PATH 後面有同版的日常 agy', undefined, /凍結的agy版本不對：查詢失敗/u, null],
-    ['凍結副本不能執行、PATH 後面有同版的日常 agy', undefined, /凍結的agy版本不對：查詢失敗/u, 0o644],
-    ['別的版本', 'echo 9.9.9', /凍結的agy版本不對：9\.9\.9/u],
-    ['查詢失敗、沒印東西', 'exit 7', /凍結的agy版本不對：查詢失敗/u],
-    ['查詢成功、沒印東西', ':', /凍結的agy版本不對：/u],
-    ['印對了但查詢失敗', `echo ${agyVersion}; exit 3`, /凍結的agy版本不對：查詢失敗/u],
-    ['只有開頭像', `echo ${agyVersion}0`, /凍結的agy版本不對：/u],
-    ['前面多印一行', `echo 更新中; echo ${agyVersion}`, /凍結的agy版本不對：/u],
-    ['後面多印一行', `echo ${agyVersion}; echo 有新版`, /凍結的agy版本不對：有新版/u],
+  for (const [name, why, opts] of [
+    ['凍結副本不在、PATH 後面有同版的日常 agy', /凍結的agy版本不對：查詢失敗/u, { ver: SAME, pinned: null }],
+    ['凍結副本不能執行、PATH 後面有同版的日常 agy', /凍結的agy版本不對：查詢失敗/u, { ver: SAME, pinned: 0o644 }],
+    ['別的版本', /凍結的agy版本不對：9\.9\.9/u, { ver: 'echo 9.9.9' }],
+    ['查詢失敗、沒印東西', /凍結的agy版本不對：查詢失敗/u, { ver: 'exit 7' }],
+    ['查詢成功、沒印東西', /凍結的agy版本不對：/u, { ver: ':' }],
+    ['印對了但查詢失敗', /凍結的agy版本不對：查詢失敗/u, { ver: `${SAME}; exit 3` }],
+    ['只有開頭像', /凍結的agy版本不對：/u, { ver: `${SAME}0` }],
+    ['前面多印一行', /凍結的agy版本不對：/u, { ver: `echo 更新中; ${SAME}` }],
+    ['後面多印一行', /凍結的agy版本不對：有新版/u, { ver: `${SAME}; echo 有新版` }],
+    ['查不到 git 目錄（不然放行清單會多出空的路徑）', /查不到主倉庫的git目錄/u, { ver: SAME, git: false }],
   ]) {
-    const r = run({ ver, pinned });
+    const r = runReview({ say: VERDICT, ...opts });
     assert.match(r.error, why, `${name}：要說出為什麼停`);
     assert.deepEqual([r.started, r.out], [null, null], `${name}：不能起跑`);
   }
 });
 
-test('Antigravity 正式複審：用 agy 自帶的沙箱、關掉自動模式、放行與拒絕清單逐項釘死', SKIP, () => {
+test('Antigravity 正式複審：用 agy 自帶的沙箱、關掉自動模式、放行與拒絕清單逐項釘死（核的是殼展開之後 agy 真的收到的那一份）', SKIP, () => {
   const cmd = row.command;
   assert.equal(reviewLaunch.isScanOnlyReviewer(settings, row), false);
   assert.ok(cmd.startsWith('cd {reviewTree} && '), '先切到審查樹');
-  for (const part of [' --sandbox ', ' --no-server ', ' --add-dir {mutationCopy} ', ' < /dev/null > {outFile}.raw && ']) assert.ok(cmd.includes(part), `複審指令要帶「${part}」`);
+  for (const part of [' && env agy -p ', ' --sandbox ', ' --no-server ', ' --add-dir {mutationCopy} ', ' < /dev/null > {outFile}.raw && ']) assert.ok(cmd.includes(part), `複審指令要帶「${part}」`);
   assert.doesNotMatch(cmd, /--dangerously-skip-permissions/u);
-  // 照殼的規則還原 --settings 那一段：把接在單引號外面的 "$(…)"、"$HOME" 換成固定字，再當 JSON 讀
-  const raw = /--settings '(.*)' < \/dev\/null/u.exec(cmd)[1]
-    .replace(`'"$(git rev-parse --path-format=absolute --git-common-dir)"'`, '<主倉庫.git>')
-    .replace(`'"$(git -C {mutationCopy} rev-parse --absolute-git-dir)"'`, '<副本的git目錄>')
-    .replaceAll(`'"$HOME"'`, '<家目錄>');
-  const st = JSON.parse(raw);
+  const got = runReview({ ver: SAME, say: VERDICT });
+  const st = JSON.parse(got.settings);
+  const [tree, copy] = ['tree', 'mutation'].map((d) => path.join(got.box, d));
   // agentMode 留空＝關掉自動模式：留著預設值，模型自己要求跳出沙箱的指令會被自動放行（2026-12-18 實測）
-  assert.deepEqual([st.agentMode, st.enableTerminalSandbox, st.toolPermission, st.trustedWorkspaces], ['', true, 'proceed-in-sandbox', ['{reviewTree}', '{mutationCopy}']]);
-  assert.deepEqual(st.permissions.allow, ['read_file({reviewTree})', 'read_file({mutationCopy})', 'read_file(<主倉庫.git>)', 'write_file({mutationCopy})', 'write_file(<副本的git目錄>)',
+  assert.deepEqual([st.agentMode, st.enableTerminalSandbox, st.allowNonWorkspaceAccess, st.toolPermission, st.trustedWorkspaces], ['', true, false, 'proceed-in-sandbox', [tree, copy]]);
+  assert.deepEqual(st.permissions.allow, [`read_file(${tree})`, `read_file(${copy})`, `read_file(${tree}/.git)`, `write_file(${copy})`, `write_file(${copy}/.git)`,
     ...['pr view', 'pr diff', 'pr checks', 'run view', 'run list'].map((c) => `command(gh ${c})`)], '放行清單：寫只有突變副本與它的 git 目錄，沙箱外只有五條 gh 唯讀查詢');
-  assert.deepEqual(st.permissions.deny, ['write_file({reviewTree})', 'read_file(<家目錄>/Library)', 'read_file(<家目錄>/.gemini)', 'mcp(*)', 'execute_url(*)', 'read_url(*)',
+  assert.deepEqual(st.permissions.deny, [`write_file(${tree})`, `read_file(${got.box}/Library)`, `read_file(${got.box}/.gemini)`, 'mcp(*)', 'execute_url(*)', 'read_url(*)',
     ...['gh pr comment', 'gh pr review', 'gh pr edit', 'gh pr ready', 'gh pr close', 'gh pr merge', 'gh api', 'git commit', 'git push'].map((c) => `command(${c})`)], '拒絕清單：連接器工具一律拒（禁區第二層）、不准自己貼留言或合併');
 });
 
