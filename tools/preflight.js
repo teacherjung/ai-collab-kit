@@ -15,7 +15,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ask } = require('./platform.js');
+const { ask, fileCommentStore } = require('./platform.js');
 const { read: readSettings } = require('./settings-data.js');
 const { run: runPending } = require('./pending-rulings.js');
 const { run: runBacklog } = require('./backlog-touch.js');
@@ -343,6 +343,7 @@ function checkSeats(settings = {}, {
 /**
  * 執行開工／送審前體檢總表（非同步回傳 Promise）。
  * 不帶變更編號＝開工前模式（待裁、待辦、下游落後、AI 座位）；帶變更編號＝送審前模式（加跑舊文字掃描與合併前風險分級）。
+ * store：留言快取，轉給待裁清單（指令列給，見 platform.js 的 askAllComments）。
  */
 async function run(argv = [], {
   settings = readSettings(),
@@ -351,6 +352,7 @@ async function run(argv = [], {
   which,
   fsImpl,
   runners = {},
+  store = null,
 } = {}) {
   const parsed = parseArgs(argv);
   if (parsed.error) return { code: 2, lines: [parsed.error] };
@@ -372,7 +374,7 @@ async function run(argv = [], {
       id: 'pending-rulings',
       title: '待裁清單（D1）',
       exec: async () => {
-        const pendingRes = await (runners.pendingRulings || runPending)({ settings, platform });
+        const pendingRes = await (runners.pendingRulings || runPending)({ settings, platform, store });
         if (!openChangesConfigured) return pendingRes;
         const openRes = await (runners.openChanges || checkOpenChanges)({ settings, platform });
         if (!pendingRes || typeof pendingRes.code !== 'number' || !Array.isArray(pendingRes.lines)) return pendingRes;
@@ -449,7 +451,7 @@ async function run(argv = [], {
 async function main() {
   let result;
   try {
-    result = await run(process.argv.slice(2));
+    result = await run(process.argv.slice(2), { store: fileCommentStore() });
   } catch (e) {
     result = { code: 2, lines: [`體檢總表：沒預期到的錯誤（${(e && e.code) || (e && e.message) || '不明'}）——算不出來。`] };
   }
