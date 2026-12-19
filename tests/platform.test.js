@@ -227,17 +227,20 @@ test('GitHub 範本：每一條讀寫指令都用 {project} 釘倉庫（讀別�
   const rc = doc.operations.requiredChecks.join(' ');
   assert.match(rc, /\(\.app_id \/\/ -1\) < 0/u, 'requiredChecks 要把負數或缺的 app_id 翻成 null（寫成 if .app_id then 的話 -1 會變成一個叫「-1」的產生者）');
   // 可執行性（r3 Medium④：change 多貼了一個 {change}，填完設定仍跑不起來）：每個記號每條指令最多出現一次，
-  // 該動作的參數記號要剛好一次；展開後的 argv 沒有殘留記號
+  // 該動作的參數記號要剛好一次；展開後的 argv 沒有殘留記號。
+  // 記號清單從動作定義算出來、不另抄一份：抄的那份在加新參數時會漏（#177 r1：{since} 沒跟上，貼錯地方照樣綠）
+  const tokens = [...new Set(['project', ...Object.values(OPERATIONS).flatMap((op) => op.params)])].map((p) => `{${p}}`);
+  assert.ok(tokens.includes('{since}') && tokens.includes('{change}'), '記號清單要算得出東西');
   for (const [name, argv] of Object.entries(doc.operations)) {
     const joined = argv.join(' ');
-    for (const token of ['{change}', '{sha}', '{branch}', '{project}', '{repo}', '{ref}', '{path}', '{page}']) {
+    for (const token of tokens) {
       assert.ok(joined.split(token).length - 1 <= 1, `${name} 的 ${token} 出現超過一次`);
     }
     for (const p of OPERATIONS[name].params) assert.equal(joined.split(`{${p}}`).length - 1, 1, `${name} 少了或多了參數記號 {${p}}`);
     const settings = { platform: { project: 'o/r', operations: { [name]: argv } } };
     const seen = [];
     try { ask(name, Object.fromEntries(OPERATIONS[name].params.map((p) => [p, 'x'])), { settings, run: (cmd, args) => { seen.push([cmd, ...args]); return { status: 0, stdout: OPERATIONS[name].kind === 'list' ? '[]' : '{}', stderr: '' }; } }); } catch { /* 物件型答案會因形狀不合丟錯，這裡只看展開 */ }
-    assert.ok(seen.length === 1 && !seen[0].some((a) => /\{(change|sha|branch|project|repo|ref|path|page)\}/u.test(a)), `${name} 展開後還有記號：${JSON.stringify(seen[0])}`);
+    assert.ok(seen.length === 1 && !seen[0].some((a) => tokens.some((t) => a.includes(t))), `${name} 展開後還有記號：${JSON.stringify(seen[0])}`);
   }
 });
 
@@ -529,19 +532,33 @@ test('⑨沒有快取：從 1970 問起、問到空頁，寫快取（整個重�
   assert.equal(cacheProblem(data, 'acme/app', NOW), null, '寫出去的快取下次接得上');
 });
 
-test('⑨快取能用：從「最新編輯時間－10 分鐘」問起；編輯過的就地換、新的接後面、比較舊的不蓋新的；整個重抓時間不變', () => {
+test('⑨快取能用：從「最新編輯時間－10 分鐘」問起；編輯過的就地換、新的接後面、比較舊的不蓋新的、同一刻的以剛抓到的為準；整個重抓時間不變', () => {
   const cache = { v: 1, project: 'acme/app', fullAt: NOW - 60 * 60 * 1000, mark: '2026-12-14T10:00:00Z',
-    comments: [srow('a', '2026-12-01T00:00:00Z'), srow('b', '2026-12-14T10:00:00Z', '新'), srow('c', '2026-12-05T00:00:00Z')] };
+    comments: [srow('a', '2026-12-01T00:00:00Z'), srow('b', '2026-12-14T10:00:00Z', '新'), srow('c', '2026-12-05T00:00:00Z'), srow('e', '2026-12-14T09:58:00Z', '同一刻改之前')] };
   const since = new Date(Date.parse(cache.mark) - SINCE_OVERLAP_MS).toISOString().replace(/\.\d{3}Z$/u, 'Z');
   assert.equal(since, '2026-12-14T09:50:00Z');
-  const fake = sinceFake({ [since]: [[srow('a', '2026-12-14T11:00:00Z', '改過'), srow('b', '2026-12-14T09:55:00Z', '舊的副本'), srow('d', '2026-12-14T11:30:00Z')], []] });
+  const fake = sinceFake({ [since]: [[srow('a', '2026-12-14T11:00:00Z', '改過'), srow('b', '2026-12-14T09:55:00Z', '舊的副本'), srow('e', '2026-12-14T09:58:00Z', '同一刻改之後'), srow('d', '2026-12-14T11:30:00Z')], []] });
   const st = memStore(cache);
   const got = askAllComments({ settings: sinceSettings(), platform: fake, sleep: () => {}, store: st, now: () => NOW });
-  assert.deepEqual(got.map((x) => [x.id, x.body]), [['a', '改過'], ['b', '新'], ['c', '內文'], ['d', '內文']]);
+  assert.deepEqual(got.map((x) => [x.id, x.body]), [['a', '改過'], ['b', '新'], ['c', '內文'], ['e', '同一刻改之後'], ['d', '內文']]);
   assert.deepEqual(fake.asked.map((x) => x[1]), [since, since], '只從接著抓的點問，不從 1970');
   const data = st.writes[0][1];
   assert.equal(data.fullAt, cache.fullAt, '只抓有變的不算整個重抓');
   assert.equal(data.mark, '2026-12-14T11:30:00Z');
+});
+
+test('⑨還沒有留言的專案連跑兩次：第二次照樣從 1970 問起，不往前退到 1969；快取裡的點早於 1970 也一樣', () => {
+  const st = memStore();
+  const fake = sinceFake({ [SINCE_EPOCH]: [[]] });
+  const run = (at) => askAllComments({ settings: sinceSettings(), platform: fake, sleep: () => {}, store: st, now: () => at });
+  assert.deepEqual(run(NOW), []);
+  assert.deepEqual(run(NOW + 1000), []);
+  assert.deepEqual(fake.asked.map((x) => x[1]), [SINCE_EPOCH, SINCE_EPOCH]);
+  assert.equal(st.data.fullAt, NOW, '第二次走的是快取，不是整個重抓');
+  st.data = { ...st.data, mark: '0000-01-01T00:00:00Z' };
+  assert.equal(cacheProblem(st.data, 'acme/app', NOW + 2000), null, '對照組：這個點讀得出來、快取算能用');
+  run(NOW + 2000);
+  assert.equal(fake.asked.at(-1)[1], SINCE_EPOCH);
 });
 
 test('⑨快取不能用（滿一天、別的倉庫、版本不對、時間在未來、形狀壞、重複、沒有清單）＝整個從 1970 重抓', () => {

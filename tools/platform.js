@@ -320,7 +320,7 @@ function sleepSync(ms) {
 }
 
 /**
- * 一頁一頁問一個分頁動作（參數只有 {page}），問到空頁為止，接成一個陣列。
+ * 一頁一頁問一個分頁動作（參數有 {page} 的清單型動作），問到空頁為止，接成一個陣列。
  * 某一頁的指令退了非零（transient）就只重問那一頁；試滿還失敗，或錯的是形狀、JSON 這類重問也一樣的錯，
  * 就丟 PlatformError，訊息寫明是第幾頁、前面已經抓到幾則——**不回半份答案**（規矩 E5：抓不全不可以變成放行）。
  * 同一則（id 相同）在後面的頁又出現就只留第一次：翻頁途中前面插進新的一則，後面的頁會往後挪、重複一則，沒有漏。
@@ -421,7 +421,8 @@ function cacheProblem(cache, project, now) {
   return null;
 }
 
-const sinceOf = (mark) => new Date(parseInstant(mark) - SINCE_OVERLAP_MS).toISOString().replace(/\.\d{3}Z$/u, 'Z');
+/** 往回退不早於 SINCE_EPOCH：專案還沒有留言時接著抓的點就是 1970，再退會變成 1969（更早的年份還會變成負的），時間格式收得嚴的平台不認。 */
+const sinceOf = (mark) => new Date(Math.max(parseInstant(SINCE_EPOCH), parseInstant(mark) - SINCE_OVERLAP_MS)).toISOString().replace(/\.\d{3}Z$/u, 'Z');
 /** 回出去的形狀要跟 allComments 一樣：拿掉只有快取自己要用的編輯時間。 */
 function withoutUpdatedAt(comment) {
   const out = { ...comment };
