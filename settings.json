@@ -541,8 +541,8 @@
  "reviewers": [
   {
    "participant": "Claude",
-   "strongest": "claude-opus-5-5",
-   "second": "claude-sonnet-5-5",
+   "strongest": "claude-opus-5-6",
+   "second": "claude-sonnet-5-6",
    "maxEffort": "max",
    "autoMode": "Ultracode（這一檔會自動派助手；指令不放行）",
    "source": "Claude CLI",
@@ -550,12 +550,12 @@
    "command": "cd {reviewTree} && claude -p \"$(cat {promptFile})\" --model {model} --effort {effort} --permission-mode dontAsk --setting-sources user,project --add-dir {mutationCopy} --verbose --output-format json --allowedTools 'Read,Grep,Glob,Bash(node --test *),Bash(npm --prefix {mutationCopy} test *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git rev-parse HEAD),Bash(git -C {mutationCopy} rev-parse HEAD),Bash(git -C {mutationCopy} status --porcelain),Bash(git -C {mutationCopy} diff *),Bash(git -C {mutationCopy} checkout -- *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh run view *),Bash(gh run list *),Edit(/{mutationCopy}/**)' --disallowedTools 'Write,NotebookEdit,WebFetch,WebSearch,Workflow,Edit(/{reviewTree}/**),Bash(gh pr comment *),Bash(gh pr merge *),Bash(gh pr edit *),Bash(gh pr close *),Bash(gh pr review *),Bash(gh pr ready *),Bash(git push *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git stash *),Bash(git worktree *),Bash(git fetch *),Bash(npm install *),Bash(npm ci *),Bash(npx *),Bash(node -e *)' < /dev/null > {outFile}",
    "machine": "原本要跳出來問的動作，不在放行清單就直接拒（dontAsk），不會停在那裡等人；拒絕清單蓋過任何放行，但只認列出來的那種寫法：直接打的合併、推送、提交、貼留言，Write、改審查樹、派大量助手的 Workflow；--setting-sources user,project 不讀主目錄的本機設定檔；結論不由它自己貼：它把全文輸出、文末寫「未貼」，由外殼 --post 先核對審查樹與突變副本乾淨、HEAD 沒變、標頭與小標合規，才代貼",
    "promptOnly": "放行清單不是完整的權限邊界：使用者層與專案層設定檔裡的放行會合併進來，本來就不必問的動作（例如派一般助手、唯讀指令）照樣能做；同一件事換個寫法（git 前面多帶旗標、gh api、在考題程式裡呼叫）拒絕清單認不出來；放行的指令仍可能寫檔（例如 git diff 的 --output），副本裡改了程式再跑考題＝能跑任意程式，所以審查樹唯讀靠提示與審後驗樹；讀檔的禁令管不到考題程式自己讀檔；助手被拒時最後的輸出看不到，要逐筆搜「has been denied」",
-   "verified": "2026-11-29 使用專案實測官方 Claude Code CLI 2.1.300 起得來（claude-opus-5-5／max，空目錄回 OK）；本倉庫用這一行跑完整一輪複審還沒做過"
+   "verified": "2026-12-25 本機 Claude Code CLI 2.1.354 實測兩個模型起得來（claude-opus-5-6、claude-sonnet-5-6，都是 max，空目錄回 OK，用量紀錄的模型名相符）；本倉庫用這一行跑完整一輪複審還沒做過"
   },
   {
    "participant": "Codex",
-   "strongest": "gpt-6-astra",
-   "second": "gpt-6.1-sol",
+   "strongest": "gpt-6.3-astra",
+   "second": "gpt-6.2-sol",
    "maxEffort": "max",
    "autoMode": "ultra（這一檔會自動派助手）",
    "source": "codex CLI",
@@ -564,7 +564,7 @@
    "scanCommand": "codex exec -m {model} -c model_reasoning_effort='\"{effort}\"' -c approval_policy='\"never\"' -s read-only -C {scanTree} -o {outFile} - < {promptFile}",
    "machine": "樣板帶 approval_policy＝never，申請提權一律不准（不帶就照本機設定檔自動核准）；-o {outFile} 只把最後結論寫入 {outFile}（不含命令列工具進度雜訊），審完由外殼 --post 先核對審查樹與突變副本乾淨、HEAD 沒變、標頭與小標合規，才代貼結論。當掃描者用唯讀沙箱（-s read-only）：哪裡都寫不進、連不了網（系統層擋），結論由 -o 寫出、外殼 --scan-post 代貼",
    "promptOnly": "審查樹與系統暫存區在執行期間可寫，唯讀靠提示與審後 --post／--close 的樹乾淨核對；設定檔預設推理是 low，指令漏帶就靜默降級；唯讀沙箱配 --add-dir 突變副本（2026-10-07 實測）連副本、暫存區、網路都被擋，不能拿來讓審查樹唯讀。當掃描者：要寫暫存檔的考題跑不了，照掃描範本寫「考題未執行」；讀得到樹外的檔，不去讀靠提示",
-   "verified": "2026-10-03 本倉庫 #30 兩輪；2026-10-07 #49 r1 用產生器印的指令（帶 approval_policy＝never）跑一輪；2026-10-19 #112、#113 實跑通過；2026-12-18 用掃描那一行（low 推理、逐步指定動作）量：看差異、跑 node 成功，寫掃描樹、寫暫存區、連外都被擋；用最高推理掃完整一支還沒做過"
+   "verified": "2026-10-03 本倉庫 #30 兩輪；2026-10-07 #49 r1 用產生器印的指令（帶 approval_policy＝never）跑一輪；2026-10-19 #112、#113 實跑通過；2026-12-18 用掃描那一行（low 推理、逐步指定動作）量：看差異、跑 node 成功，寫掃描樹、寫暫存區、連外都被擋；2026-12-24 #190、#191 用掃描那一行掃完整一支（那時登記的是 gpt-6-astra／max）；2026-12-25 本機 codex-cli 0.178.0 實測換上的兩個模型起得來（gpt-6.3-astra、gpt-6.2-sol，都是 max、唯讀沙箱，空目錄回 OK）"
   },
   {
    "participant": "Antigravity",
