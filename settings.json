@@ -31,8 +31,13 @@
    "account": "teacherjung"
   },
   {
-   "role": "一般裁示代理（Fable 5.2 最高推理 claude-fable-5-2／max；擁有者 2026-12-16 裁示套件照理財 11/30、12/08 兩則辦理）；另管 owner-delegated 路由的三類：個資公開（B5 本人個人狀況除外）、刪除、讓檢查變鬆；錢與禁區、A5 本人點頭、要本人親眼看的驗收與 G2 疑似破口除外",
+   "role": "一般裁示代理（Fable 5.2 最高推理 claude-fable-5-2／max；擁有者 2026-12-16 裁示套件照理財 11/30、12/08 兩則辦理，2026-12-24 起一般題改由 Astra 接）；現在管 owner-delegated 路由的三類：個資公開（B5 本人個人狀況除外）、刪除、讓檢查變鬆；錢與禁區、A5 本人點頭、要本人親眼看的驗收與 G2 疑似破口除外",
    "id": "Fable",
+   "account": "teacherjung"
+  },
+  {
+   "role": "一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；擁有者 2026-12-24 裁示跟理財一樣；走 owner-only 與 owner-delegated 的題除外）",
+   "id": "Astra",
    "account": "teacherjung"
   }
  ],
@@ -58,6 +63,14 @@
    "scope": "一般裁示代理（Fable 5.2 最高推理 claude-fable-5-2／max；錢與禁區 B1〜B3、A5 本人點頭、要本人親眼看的驗收、B5 本人個人狀況要不要公開與 G2 疑似破口不在此路由，走 owner-only）",
    "source": "https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059",
    "from": "2026-12-16T09:38:22Z",
+   "until": "2026-12-24T05:55:16Z"
+  },
+  {
+   "id": "default",
+   "decider": "Astra",
+   "scope": "一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；走 owner-only 與 owner-delegated 的題除外，貼 ❓ 要標指派行；什麼時候改回 Fable 由本人再說）",
+   "source": "https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445",
+   "from": "2026-12-24T05:55:16Z",
    "until": null
   },
   {
