@@ -66,12 +66,14 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.deepEqual(s.acceptance.families, [{ pattern: '^', tier: '免驗收' }]);
   // 掃描：統一由 tools/review-launch.js --scan / --scan-post / --scan-close 管生命週期
   // 擁有者 2026-12-18 指示 Codex 掃描、12-19 定為續用（AGENTS.md「新分工續用」）；Antigravity 的隔離箱保留、用 --scanner 指名，細項由 kit-only/antigravity-scan-settings.test.js 釘
-  assert.deepEqual([s.scanner.participant, s.scanner.strongest, s.scanner.maxEffort, s.scanner.source], ['Codex', 'gpt-6-astra', 'max', 'codex CLI']);
+  // 換預設掃描者：settings.json 的 scanner.participant 與這裡的名字一起改；模型與指令住 reviewers 那一列（擁有者 2026-12-24）
+  assert.equal(s.scanner.participant, 'Codex');
+  const codex = s.reviewers.find((r) => r.participant === 'Codex');
+  assert.deepEqual([codex.strongest, codex.maxEffort, codex.source], ['gpt-6-astra', 'max', 'codex CLI']);
   assert.equal(s.scanner.isolation, undefined, '不再設定 scanner.isolation');
   assert.ok(s.scanner.tool.includes('node tools/review-launch.js --scan <編號>'), '掃描入口統一為 review-launch.js --scan');
   const codexScan = `codex exec -m {model} -c model_reasoning_effort='"{effort}"' -c approval_policy='"never"' -s read-only -C {scanTree} -o {outFile} - < {promptFile}`;
-  assert.equal(s.scanner.command, codexScan, '預設掃描指令＝codex exec 的唯讀沙箱：換成 workspace-write 就寫得進掃描樹');
-  assert.equal(s.reviewers.find((r) => r.participant === 'Codex').scanCommand, codexScan, 'Codex 列的 scanCommand 跟 scanner.command 逐字相同');
+  assert.equal(codex.scanCommand, codexScan, 'Codex 的掃描指令＝codex exec 的唯讀沙箱：換成 workspace-write 就寫得進掃描樹');
   // Grok 座位 2026-12-16 起退役（擁有者「不要Grok這個座位了」）、2026-12-17 拆掉 reviewers 那一列（停損線配套②）：
   // 指名它複審或掃描都要在動到平台之前就被拒——只拆掉指令不夠，要明確拒收（BACKLOG 那一條的要求）
   const rl = require('../tools/review-launch.js');

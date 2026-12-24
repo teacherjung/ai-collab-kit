@@ -39,12 +39,12 @@ test('Antigravity 那一列：登記、來源字串、--scanner 指名時解得�
   assert.deepEqual(reviewLaunch.templateProblems(settings), []);
 
   const usable = settings.participants.map((p) => p.id);
-  assert.equal(reviewLaunch.resolveScannerSpec(settings, undefined, usable).scanner, 'Codex', '不帶 --scanner 用預設那一位');
+  assert.equal(reviewLaunch.resolveScannerSpec(settings, undefined, usable).scanner, settings.scanner.participant, '不帶 --scanner 用預設那一位');
   const spec = reviewLaunch.resolveScannerSpec(settings, 'Antigravity', usable);
   // gemini-4-neon-xhigh 配 --effort max 時 agy 直接報錯退出（理財 2026-12-07 實測），所以最高推理登記 xhigh
-  assert.deepEqual([spec.scanner, spec.origin, spec.strongest, spec.maxEffort, spec.source, spec.command],
-    ['Antigravity', 'reviewers', 'gemini-4-neon-xhigh', 'xhigh', 'Antigravity CLI', row.scanCommand]);
-  // 它不是預設掃描者，人讀的設定頁也要看得到它怎麼起掃描（tools/build-settings.js 另印的那一張）
+  assert.deepEqual([spec.scanner, spec.strongest, spec.maxEffort, spec.source, spec.command],
+    ['Antigravity', 'gemini-4-neon-xhigh', 'xhigh', 'Antigravity CLI', row.scanCommand]);
+  // 它是不是預設掃描者，人讀的設定頁都要看得到它怎麼起掃描（tools/build-settings.js 另印的那一張）
   assert.match(fs.readFileSync(path.join(ROOT, 'PROJECT-SETTINGS.md'), 'utf8'), /它當掃描者時的啟動指令樣板[^\n]*\n\|---\|---\|\n(?:\|[^\n]*\n)*\| Antigravity \| node tools/u);
   // Grok 座位 2026-12-16 起退役、2026-12-17 拆掉 reviewers 那一列（停損線配套②）：--scanner Grok 要明確被拒
   assert.throws(() => reviewLaunch.resolveScannerSpec(settings, 'Grok', usable), /--scanner 給的「Grok」是已退役的 Grok 座位/u);
@@ -179,16 +179,16 @@ test('開工體檢用本倉庫的真設定：Antigravity 座位認得隔離箱�
   }
 });
 
-test('預設掃描者換回 Antigravity、停掃（記憶體裡改真設定、不寫檔）：換回去解出來的跟現在指名它的同一份、設定檢查沒有問題；停掃後指名也拒絕（理財 FIN-076）', SKIP, () => {
+test('預設掃描者換回 Antigravity、停掃（記憶體裡改真設定、不寫檔）：只改名字，解出來的跟現在指名它的同一份、設定檢查沒有問題；停掃後指名也拒絕（理財 FIN-076）', SKIP, () => {
   const usable = settings.participants.map((p) => p.id);
   const named = reviewLaunch.resolveScannerSpec(settings, 'Antigravity', usable);
-  const back = { ...settings, scanner: { ...settings.scanner, participant: 'Antigravity', source: row.source, strongest: row.strongest, maxEffort: row.maxEffort, command: row.scanCommand } };
+  const back = { ...settings, scanner: { ...settings.scanner, participant: 'Antigravity' } };
   assert.deepEqual(reviewLaunch.templateProblems(back), []);
-  assert.deepEqual({ ...reviewLaunch.resolveScannerSpec(back, undefined, usable), origin: '' }, { ...named, origin: '' });
+  assert.deepEqual(reviewLaunch.resolveScannerSpec(back, undefined, usable), named);
   // 兩種停掃寫法（scanner.tool 或 scanner.participant 填「無」）：指名 Antigravity 都拒絕（套件 #149 r1 R1）
   const stopForms = {
     'tool 填「無」': { ...settings.scanner, tool: '無' },
-    'participant 填「無」': { participant: '無', tool: '未設定', strongest: '未設定', maxEffort: '未設定', source: '未設定', command: '未設定' },
+    'participant 填「無」': { participant: '無', tool: '未設定' },
   };
   for (const [form, scanner] of Object.entries(stopForms)) {
     const stopped = { ...settings, scanner };

@@ -60,7 +60,7 @@ function fakeFilled({ log }) {
   s.mainBranch = 'main';
   s.defaultDivision = { implementer: 'Alpha', reviewer: 'Beta' };
   s.owner = 'Boss';
-  s.scanner = { participant: 'Alpha', tool: '假的掃描者', assignedBy: 'Alpha', tieBreak: '無', fallback: '無', strongest: '假的最強', maxEffort: '假的最高', source: 'CLI', command: '假的掃描指令 {model} {effort} {scanTree} {promptFile} {outFile}' };
+  s.scanner = { participant: 'Alpha', tool: '假的掃描者', assignedBy: 'Alpha', tieBreak: '無', fallback: '無' };
   s.platform = {
     name: 'Fake', project: 'fake/repo', clearEnv: ['GH_REPO'],
     operations: Object.fromEntries(Object.entries(OPERATIONS).map(([name, op]) => [name, [...recorder(log, `op:${name}`), ...op.params.map((p) => `{${p}}`)]])),
