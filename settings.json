@@ -68,9 +68,17 @@
   {
    "id": "default",
    "decider": "Astra",
-   "scope": "一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；2026-12-24T06:39:57Z 起讓檢查變鬆也在這條，B 節絕對邊界與 A2 唯一不變量本身不可放寬；走 owner 的題除外；什麼時候換人由本人再說）",
+   "scope": "一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；走 owner-only 與 owner-delegated 的題除外，貼 ❓ 要標指派行；什麼時候改回 Fable 由本人再說）",
    "source": "https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445",
    "from": "2026-12-24T05:55:16Z",
+   "until": "2026-12-24T06:39:57Z"
+  },
+  {
+   "id": "default",
+   "decider": "Astra",
+   "scope": "裁示者（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max）：延續套件 #188 的一般題，另加讓檢查變鬆；走 owner 的題除外，B 節絕對邊界與 A2 唯一不變量本身不可放寬；什麼時候換人由本人再說",
+   "source": "https://github.com/teacherjung/ai-collab-kit/pull/189#issuecomment-8023787893",
+   "from": "2026-12-24T06:39:57Z",
    "until": null
   },
   {

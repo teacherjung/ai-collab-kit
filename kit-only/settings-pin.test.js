@@ -35,7 +35,8 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.deepEqual(s.rulingAssignments.map((a) => [a.id, a.decider, a.from, a.until, a.source]), [
     ['default', 'William', null, '2026-12-16T09:38:22Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
     ['default', 'Fable', '2026-12-16T09:38:22Z', '2026-12-24T05:55:16Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
-    ['default', 'Astra', '2026-12-24T05:55:16Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445'],
+    ['default', 'Astra', '2026-12-24T05:55:16Z', '2026-12-24T06:39:57Z', 'https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445'],
+    ['default', 'Astra', '2026-12-24T06:39:57Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/189#issuecomment-8023787893'],
     ['owner-only', 'William', '2026-12-16T09:38:22Z', '2026-12-24T06:39:57Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
     ['owner', 'William', '2026-12-24T06:39:57Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/189#issuecomment-8023787893'],
     ['owner-delegated', 'Fable', '2026-12-16T09:38:22Z', '2026-12-24T06:39:57Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
@@ -204,6 +205,10 @@ test('一般題從切點那一秒起由 Astra 收；現在有效的只剩一般�
   }
   assert.equal(left('Astra', TWO, 'default'), 0, `停用那兩條之後，一般題照樣由 Astra 收；${FIX}`);
   for (const route of ['owner', 'owner-only', 'owner-delegated']) assert.equal(left('William', TWO, route, null), 0, `本人收得掉 ${route} 的題；${FIX}`);
+  // 讓檢查變鬆併進一般題是 #189 那則說的，#188 那則說的是照舊問 Fable：切點前後的來源要各指各的，人點過去才對得上。
+  const sourceAt = (at) => settings.rulingAssignments.filter((r) => r.id === 'default' && r.from !== null && r.from <= at && (r.until === null || at < r.until)).map((r) => [r.source, r.scope.includes('讓檢查變鬆')]);
+  assert.deepEqual(sourceAt(BEFORE_TWO), [['https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445', false]], `切點前的一般題來源是 #188、不含讓檢查變鬆；${FIX}`);
+  assert.deepEqual(sourceAt(TWO), [['https://github.com/teacherjung/ai-collab-kit/pull/189#issuecomment-8023787893', true]], `切點起的一般題來源是 #189、含讓檢查變鬆；${FIX}`);
   const now = settings.rulingAssignments.find((r) => r.id === 'owner' && r.until === null);
   for (const word of ['錢與禁區', '個人資料要不要公開', '刪除', 'A5 本人點頭', '親眼看的驗收', 'G2 疑似破口']) assert.ok(now.scope.includes(word), `只問本人的範圍少了「${word}」；${FIX}`);
 });
