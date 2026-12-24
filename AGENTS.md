@@ -47,7 +47,7 @@
 
 這一節是本倉庫放「常設指示」的地方（規矩 K6；`PROJECT-SETTINGS.md` 第三節登記在這裡）。擁有者（識別值 William）2026-10-03 原話：「立一條兩邊都適用的規矩：你下了跨 PR 都適用的指示，收到的那一方當下就寫進兩邊都會讀的檔，不能只留在對話或筆記裡。這條放進套件的規矩：同意」。只對單一 PR 或單次過渡施工的已結案指令（#103、#108、#111、#113〜#116、#122 等）與已被取代或做完的舊指示已移存主目錄上一層的歸檔區（`Archive/kit/evidence/` 的 `kit-agents-retired-instructions-<日期>.md`；最近一次 2026-12-24），已寫入規矩或設定正本的在此只留原話與指路（K1）。2026-11-30、12-08、12-14 三則從理財抄來，日期是 UTC。
 
-- **2026-12-24｜裁示的題目與選項要跟清單對齊**：擁有者原話（對話中，Claude 轉述）：「幫我把回報的排版修改放進套件讓以後所有專案都照做：① 應該要跟bullet對齊，a)應該要跟子bullet對齊。」（[留痕](https://github.com/teacherjung/ai-collab-kit/pull/187#issuecomment-8019545219)）。寫法在 `templates/progress-report.md`，每個專案都照辦。
+- **2026-12-24｜裁示的題目與選項要跟清單對齊**：擁有者原話（對話中，Claude 轉述，節錄）：「幫我把回報的排版修改放進套件讓以後所有專案都照做：① 應該要跟bullet對齊，a)應該要跟子bullet對齊。」（[留痕](https://github.com/teacherjung/ai-collab-kit/pull/187#issuecomment-8019545219)）。寫法在 `templates/progress-report.md`，每個專案都照辦。
 - **2026-12-24｜過期的指示搬到倉庫外的歸檔區**：擁有者原話（對話中，Claude 轉述，節錄）：「我想要所有的專案能做法一致」（[留痕](https://github.com/teacherjung/ai-collab-kit/pull/187#issuecomment-8019545678)）。〔本次操作化〕每個專案同一種做法：指示檔與協作附則裡被取代、做完的指示，原文逐字搬到主目錄上一層的 `Archive/<專案>/evidence/`，註明搬走的原因與原本的版本；搬哪幾則先列給他看，還在管事的不搬。
 - **2026-12-23｜回報維持七段、寫短**：擁有者原話（對話中，Claude 轉述，節錄）：「只有必要讓我知道的再說就好」「能夠條列盡量都條列，不要讓一個句子講太多」（[留痕](https://github.com/teacherjung/ai-collab-kit/pull/183#issuecomment-7981103495)）。寫法在 `templates/progress-report.md`，兩個倉庫都照辦。
 - **2026-12-23｜被攔截器擋下要寫進回報**：擁有者原話（對話中，Claude 轉述）：「幫我明文規定要寫在回報裡讓我知道」（回的是「AI 被攔截器擋下後要主動告訴你，目前沒有明文規定」；留痕見 [#183](https://github.com/teacherjung/ai-collab-kit/pull/183)）。寫法在 RULES J1 與 `templates/progress-report.md`，兩個倉庫都照辦。
