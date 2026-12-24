@@ -48,8 +48,8 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.deepEqual(s.platform.clearEnv, ['GH_REPO', 'GH_HOST']);
   assert.deepEqual(s.reviewers.map((r) => [r.participant, r.strongest, r.second, r.maxEffort, r.autoMode, r.source]), [
     // 2026-12-18 擁有者「a（只開 Claude 和 Codex 對調）」：Claude 這一席改官方 claude -p、最高推理；Gemini 那一列拿掉
-    ['Claude', 'claude-opus-5-5', 'claude-sonnet-5-5', 'max', 'Ultracode（這一檔會自動派助手；指令不放行）', 'Claude CLI'],
-    ['Codex', 'gpt-6-astra', 'gpt-6.1-sol', 'max', 'ultra（這一檔會自動派助手）', 'codex CLI'],
+    ['Claude', 'claude-opus-5-6', 'claude-sonnet-5-6', 'max', 'Ultracode（這一檔會自動派助手；指令不放行）', 'Claude CLI'],
+    ['Codex', 'gpt-6.3-astra', 'gpt-6.2-sol', 'max', 'ultra（這一檔會自動派助手）', 'codex CLI'],
     ['Antigravity', 'gemini-4-neon-xhigh', 'gemini-4-neon-high', 'xhigh', '不啟用（agentMode 留空；預設的自動模式會自己放行跳出沙箱的指令）', 'Antigravity CLI'],
   ]);
   assert.deepEqual(s.gates.map((g) => g.name), [
@@ -69,7 +69,7 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   // 換預設掃描者：settings.json 的 scanner.participant 與這裡的名字一起改；模型與指令住 reviewers 那一列（擁有者 2026-12-24）
   assert.equal(s.scanner.participant, 'Codex');
   const codex = s.reviewers.find((r) => r.participant === 'Codex');
-  assert.deepEqual([codex.strongest, codex.maxEffort, codex.source], ['gpt-6-astra', 'max', 'codex CLI']);
+  assert.deepEqual([codex.strongest, codex.maxEffort, codex.source], ['gpt-6.3-astra', 'max', 'codex CLI']);
   assert.equal(s.scanner.isolation, undefined, '不再設定 scanner.isolation');
   assert.ok(s.scanner.tool.includes('node tools/review-launch.js --scan <編號>'), '掃描入口統一為 review-launch.js --scan');
   const codexScan = `codex exec -m {model} -c model_reasoning_effort='"{effort}"' -c approval_policy='"never"' -s read-only -C {scanTree} -o {outFile} - < {promptFile}`;
