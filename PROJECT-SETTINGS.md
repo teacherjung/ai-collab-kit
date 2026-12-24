@@ -19,7 +19,7 @@ PR說明的「實作者」「複審者」兩欄、結論標頭與自評的角色
 | AI 丁（2026\-12\-18 起不再派工、拿掉 reviewers 那一列；這一列留著只為認歷史留言的 Gemini 身分） | Gemini | teacherjung |
 | AI 戊 | Antigravity | teacherjung |
 | 前任裁示代理（Fable 5\.2 最高推理；2026\-12\-16 起管一般題、2026\-12\-24 改由 Astra 接，另管的三類同日也停；這一列留著只為認歷史留言的 Fable 身分） | Fable | teacherjung |
-| 一般裁示代理（GPT‑6\.3 Astra 最高推理 gpt\-6\.3\-astra／max；擁有者 2026\-12\-24 裁示跟理財一樣；走 owner\-only 的題除外） | Astra | teacherjung |
+| 一般裁示代理（GPT‑6\.3 Astra 最高推理 gpt\-6\.3\-astra／max；擁有者 2026\-12\-24 裁示跟理財一樣；走 owner 的題除外） | Astra | teacherjung |
 
 貼文帳號資格：只採計登記在參與者表裡的貼文帳號貼的 ❓／⚖️／🚫；沒登記的帳號貼的不採計為有效留痕——它貼的 ❓ 不入待裁，它貼的 ⚖️／🚫 不能替已採計的問題收口（原題繼續待裁），形狀合規的會另列成疑似。⚖️ 另外要由裁示者那一位的帳號貼。結論閘只認識別值、不認帳號。多方共用同一個帳號時，機器分不出是誰親自貼的——那是這套機制的邊界，不是保證。
 
@@ -39,9 +39,9 @@ default 是全專案預設路由；其餘識別值只供明列範圍。依裁示
 |---|---|---|---|---|---|
 | default | William | 舊制預設裁示期間（擁有者本人直接裁示；套件在 2026\-12\-16 登記指派表之前沒有登記代裁者，期間的 Fable 代裁以「⚖️ William 裁示（Fable 代裁）」留痕） | 舊制起點未載明 | 2026\-12\-16T09\:38\:22Z | https\:\/\/github\.com\/teacherjung\/ai\-collab\-kit\/pull\/155\#issuecomment\-7766033059 |
 | default | Fable | 一般裁示代理（Fable 5\.2 最高推理 claude\-fable\-5\-2／max；錢與禁區 B1〜B3、A5 本人點頭、要本人親眼看的驗收、B5 本人個人狀況要不要公開與 G2 疑似破口不在此路由，走 owner\-only） | 2026\-12\-16T09\:38\:22Z | 2026\-12\-24T05\:55\:16Z | https\:\/\/github\.com\/teacherjung\/ai\-collab\-kit\/pull\/155\#issuecomment\-7766033059 |
-| default | Astra | 一般裁示代理（GPT‑6\.3 Astra 最高推理 gpt\-6\.3\-astra／max；2026\-12\-24T06\:39\:57Z 起讓檢查變鬆也在這條，B 節絕對邊界與 A2 唯一不變量本身不可放寬；走 owner\-only 的題除外；什麼時候換人由本人再說） | 2026\-12\-24T05\:55\:16Z | 未結束 | https\:\/\/github\.com\/teacherjung\/ai\-collab\-kit\/pull\/188\#issuecomment\-8022685445 |
+| default | Astra | 一般裁示代理（GPT‑6\.3 Astra 最高推理 gpt\-6\.3\-astra／max；2026\-12\-24T06\:39\:57Z 起讓檢查變鬆也在這條，B 節絕對邊界與 A2 唯一不變量本身不可放寬；走 owner 的題除外；什麼時候換人由本人再說） | 2026\-12\-24T05\:55\:16Z | 未結束 | https\:\/\/github\.com\/teacherjung\/ai\-collab\-kit\/pull\/188\#issuecomment\-8022685445 |
 | owner\-only | William | 本人保留事項專用路由（錢與禁區 B1〜B3、B5 本人個人狀況要不要公開（判不出算不算＝算）、A5 本人點頭、要本人親眼看的驗收、G2 疑似破口；一律只認擁有者 William 本人裁示，任何代裁不可收口） | 2026\-12\-16T09\:38\:22Z | 2026\-12\-24T06\:39\:57Z | https\:\/\/github\.com\/teacherjung\/ai\-collab\-kit\/pull\/155\#issuecomment\-7766033059 |
-| owner\-only | William | 只問擁有者的專用路由（錢與禁區 B1〜B3、個人資料要不要公開、刪除、A5 本人點頭、要本人親眼看的驗收、G2 疑似破口；一律只認擁有者 William 本人裁示，任何代裁不可收口；合併後收自己那一支的本機分支與審查資料夾，本人 2026\-10\-15 已准、不用再問） | 2026\-12\-24T06\:39\:57Z | 未結束 | https\:\/\/github\.com\/teacherjung\/ai\-collab\-kit\/pull\/189\#issuecomment\-8023787893 |
+| owner | William | 只問擁有者的專用路由（錢與禁區 B1〜B3、個人資料要不要公開、刪除、A5 本人點頭、要本人親眼看的驗收、G2 疑似破口；一律只認擁有者 William 本人裁示，任何代裁不可收口；合併後收自己那一支的本機分支與審查資料夾，本人 2026\-10\-15 已准、不用再問） | 2026\-12\-24T06\:39\:57Z | 未結束 | https\:\/\/github\.com\/teacherjung\/ai\-collab\-kit\/pull\/189\#issuecomment\-8023787893 |
 | owner\-delegated | Fable | 原屬本人保留、本人 2026\-12\-08 選 c 交給代裁（2026\-12\-16 裁示套件照辦）的三類：個人資料要不要公開（B5 本人個人狀況除外）、刪除、讓檢查變鬆（放寬、關掉或豁免閘、弱化考題通過條件、關掉重開 PR 以脫離閘的阻擋；不及於 B 節絕對邊界與 A2 唯一不變量本身）；照 Fable 5\.2 最高推理的建議做，做完在回報告訴本人；會永久刪掉、救不回來的，Claude 動手前另依自身安全規定先跟本人確認；錢與禁區、A5 本人點頭、要本人親眼看的驗收與 G2 疑似破口不在此路由 | 2026\-12\-16T09\:38\:22Z | 2026\-12\-24T06\:39\:57Z | https\:\/\/github\.com\/teacherjung\/ai\-collab\-kit\/pull\/155\#issuecomment\-7766033059 |
 
 ## 二、來源字串標準表（結論標頭的來源欄；寫作義務：跨輪次一字不改、不含會變的東西）

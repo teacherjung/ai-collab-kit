@@ -36,7 +36,7 @@
    "account": "teacherjung"
   },
   {
-   "role": "一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；擁有者 2026-12-24 裁示跟理財一樣；走 owner-only 的題除外）",
+   "role": "一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；擁有者 2026-12-24 裁示跟理財一樣；走 owner 的題除外）",
    "id": "Astra",
    "account": "teacherjung"
   }
@@ -68,7 +68,7 @@
   {
    "id": "default",
    "decider": "Astra",
-   "scope": "一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；2026-12-24T06:39:57Z 起讓檢查變鬆也在這條，B 節絕對邊界與 A2 唯一不變量本身不可放寬；走 owner-only 的題除外；什麼時候換人由本人再說）",
+   "scope": "一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；2026-12-24T06:39:57Z 起讓檢查變鬆也在這條，B 節絕對邊界與 A2 唯一不變量本身不可放寬；走 owner 的題除外；什麼時候換人由本人再說）",
    "source": "https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445",
    "from": "2026-12-24T05:55:16Z",
    "until": null
@@ -82,7 +82,7 @@
    "until": "2026-12-24T06:39:57Z"
   },
   {
-   "id": "owner-only",
+   "id": "owner",
    "decider": "William",
    "scope": "只問擁有者的專用路由（錢與禁區 B1〜B3、個人資料要不要公開、刪除、A5 本人點頭、要本人親眼看的驗收、G2 疑似破口；一律只認擁有者 William 本人裁示，任何代裁不可收口；合併後收自己那一支的本機分支與審查資料夾，本人 2026-10-15 已准、不用再問）",
    "source": "https://github.com/teacherjung/ai-collab-kit/pull/189#issuecomment-8023787893",
