@@ -61,7 +61,7 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
   assert.equal(s.acceptance.unknownTier, '免驗收');
   assert.deepEqual(s.acceptance.families, [{ pattern: '^', tier: '免驗收' }]);
   // 掃描：統一由 tools/review-launch.js --scan / --scan-post / --scan-close 管生命週期
-  // 擁有者 2026-12-18 指示 Codex 掃描（AGENTS.md 常設指示）；Antigravity 的隔離箱保留、用 --scanner 指名，細項由 kit-only/antigravity-scan-settings.test.js 釘
+  // 擁有者 2026-12-18 指示 Codex 掃描、12-19 定為續用（AGENTS.md「新分工續用」）；Antigravity 的隔離箱保留、用 --scanner 指名，細項由 kit-only/antigravity-scan-settings.test.js 釘
   assert.deepEqual([s.scanner.participant, s.scanner.strongest, s.scanner.maxEffort, s.scanner.source], ['Codex', 'gpt-6-astra', 'max', 'codex CLI']);
   assert.equal(s.scanner.isolation, undefined, '不再設定 scanner.isolation');
   assert.ok(s.scanner.tool.includes('node tools/review-launch.js --scan <編號>'), '掃描入口統一為 review-launch.js --scan');
