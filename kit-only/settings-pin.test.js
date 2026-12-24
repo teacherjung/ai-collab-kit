@@ -28,16 +28,18 @@ test('套件倉庫 settings.json 釘住的值', { skip: IN_KIT ? false : '不是
     ['AI 丙（2026-12-16 起不再派工、2026-12-17 拆掉它的執行器與 reviewers 那一列；這一列留著只為認歷史留言的 Grok 身分）', 'Grok', 'teacherjung'],
     ['AI 丁（2026-12-18 起不再派工、拿掉 reviewers 那一列；這一列留著只為認歷史留言的 Gemini 身分）', 'Gemini', 'teacherjung'],
     ['AI 戊', 'Antigravity', 'teacherjung'],
-    ['一般裁示代理（Fable 5.2 最高推理 claude-fable-5-2／max；擁有者 2026-12-16 裁示套件照理財 11/30、12/08 兩則辦理，2026-12-24 起一般題改由 Astra 接）；現在管 owner-delegated 路由的三類：個資公開（B5 本人個人狀況除外）、刪除、讓檢查變鬆；錢與禁區、A5 本人點頭、要本人親眼看的驗收與 G2 疑似破口除外', 'Fable', 'teacherjung'],
-    ['一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；擁有者 2026-12-24 裁示跟理財一樣；走 owner-only 與 owner-delegated 的題除外）', 'Astra', 'teacherjung'],
+    ['前任裁示代理（Fable 5.2 最高推理；2026-12-16 起管一般題、2026-12-24 改由 Astra 接，另管的三類同日也停；這一列留著只為認歷史留言的 Fable 身分）', 'Fable', 'teacherjung'],
+    ['一般裁示代理（GPT‑6.3 Astra 最高推理 gpt-6.3-astra／max；擁有者 2026-12-24 裁示跟理財一樣；走 owner 的題除外）', 'Astra', 'teacherjung'],
   ]);
-  // 2026-12-16 #155：擁有者裁示套件照理財 11/30、12/08 辦理，登記 Fable 與指派表；2026-12-24 #188 裁一般題改問 Astra，切點＝那則 ⚖️ 的建立時間
+  // 2026-12-16 #155：擁有者裁示套件照理財 11/30、12/08 辦理，登記 Fable 與指派表；2026-12-24 #188 裁一般題改問 Astra，切點＝那則 ⚖️ 的建立時間；同日 #189 裁只有擁有者、裁示者兩個角色，owner-only 與 owner-delegated 都停用，範圍變了所以另立 owner（templates/ruling-record.md「同一路由的範圍若實質改變，另立 id」）
   assert.deepEqual(s.rulingAssignments.map((a) => [a.id, a.decider, a.from, a.until, a.source]), [
     ['default', 'William', null, '2026-12-16T09:38:22Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
     ['default', 'Fable', '2026-12-16T09:38:22Z', '2026-12-24T05:55:16Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
-    ['default', 'Astra', '2026-12-24T05:55:16Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445'],
-    ['owner-only', 'William', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
-    ['owner-delegated', 'Fable', '2026-12-16T09:38:22Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
+    ['default', 'Astra', '2026-12-24T05:55:16Z', '2026-12-24T06:39:57Z', 'https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445'],
+    ['default', 'Astra', '2026-12-24T06:39:57Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/189#issuecomment-8023787893'],
+    ['owner-only', 'William', '2026-12-16T09:38:22Z', '2026-12-24T06:39:57Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
+    ['owner', 'William', '2026-12-24T06:39:57Z', null, 'https://github.com/teacherjung/ai-collab-kit/pull/189#issuecomment-8023787893'],
+    ['owner-delegated', 'Fable', '2026-12-16T09:38:22Z', '2026-12-24T06:39:57Z', 'https://github.com/teacherjung/ai-collab-kit/pull/155#issuecomment-7766033059'],
   ]);
   // 擁有者 2026-12-18：新任務 Claude 實作、Antigravity 複審、Codex 掃描
   assert.deepEqual(s.defaultDivision, { implementer: 'Claude', reviewer: 'Antigravity' });
@@ -162,13 +164,15 @@ test('套件自己的掃描表照擁有者裁的類別判（G1；2026-12-17「�
   }
 });
 
-// 擁有者 2026-12-24 裁套件的一般裁示改問 Astra（#188 的 ⚖️），只問本人的與交 Fable 的三類都不變：指派只照他說的範圍登記（templates/ruling-record.md「不擴張授權」）。
+// 擁有者 2026-12-24 裁：一般題改問 Astra（#188 的 ⚖️）；同日再裁只有擁有者、裁示者兩個角色（#189 的 ⚖️），原本交 Fable 的三類停用：刪除、個人資料要不要公開回到只問本人，讓檢查變鬆跟著一般題。
 // 上面釘的是值；這一題釘待裁清單讀了這張表之後，誰的答覆收得掉哪一種題。
-test('一般題從切點那一秒起由 Astra 收；只問本人的題、交 Fable 的三類都不跟著換', { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套件自己的值' }, () => {
+test('一般題從切點那一秒起由 Astra 收；現在有效的只剩一般題與只問本人的題兩條，停用的兩條誰都不能再代裁', { skip: IN_KIT ? false : '不是套件倉庫：這一支只釘套件自己的值' }, () => {
   const settings = read();
   const { evaluate, deciderOf } = require('../tools/pending-rulings.js');
   const CUT = '2026-12-24T05:55:16Z';
   const BEFORE = '2026-12-24T05:55:15Z';
+  const TWO = '2026-12-24T06:39:57Z';
+  const BEFORE_TWO = '2026-12-24T06:39:56Z';
   const FIX = '查 settings.json 的 rulingAssignments，重跑 node --test kit-only/settings-pin.test.js';
   const url = 'https://github.com/teacherjung/ai-collab-kit/pull/999#issuecomment-1001';
   /** 一題一答，回還沒收掉的題數；route＝題目標的路由，answerRoute＝答覆標的路由（null＝不寫指派行）。 */
@@ -190,6 +194,21 @@ test('一般題從切點那一秒起由 Astra 收；只問本人的題、交 Fab
     assert.equal(left('Astra', CUT, route), 1, `${route} 的題 Astra 不能收；${FIX}`);
     assert.equal(left('Astra', CUT, route, null), 1, `${route} 的題，沒寫指派行的 Astra 答覆也不能收；${FIX}`);
   }
-  assert.equal(left('Fable', CUT, 'owner-delegated'), 0, `三類照舊由 Fable 收；${FIX}`);
-  assert.equal(left('Fable', CUT, 'owner-only'), 1, `只問本人的題 Fable 不能收；${FIX}`);
+  // 兩個角色：擁有者、裁示者
+  assert.deepEqual(settings.rulingAssignments.filter((r) => r.until === null).map((r) => [r.id, r.decider]), [['default', 'Astra'], ['owner', 'William']], `現在有效的只能有一般題與只問本人的題兩條；${FIX}`);
+  assert.equal(left('Fable', BEFORE_TWO, 'owner-delegated'), 0, `停用前 Fable 裁過的三類照舊有效；${FIX}`);
+  for (const who of ['Fable', 'Astra']) {
+    for (const route of ['owner', 'owner-only', 'owner-delegated']) {
+      assert.equal(left(who, TWO, route), 1, `${route} 的題 ${who} 不能收；${FIX}`);
+      assert.equal(left(who, TWO, route, null), 1, `${route} 的題，沒寫指派行的 ${who} 答覆也不能收；${FIX}`);
+    }
+  }
+  assert.equal(left('Astra', TWO, 'default'), 0, `停用那兩條之後，一般題照樣由 Astra 收；${FIX}`);
+  for (const route of ['owner', 'owner-only', 'owner-delegated']) assert.equal(left('William', TWO, route, null), 0, `本人收得掉 ${route} 的題；${FIX}`);
+  // 讓檢查變鬆併進一般題是 #189 那則說的，#188 那則說的是照舊問 Fable：切點前後的來源要各指各的，人點過去才對得上。
+  const sourceAt = (at) => settings.rulingAssignments.filter((r) => r.id === 'default' && r.from !== null && r.from <= at && (r.until === null || at < r.until)).map((r) => [r.source, r.scope.includes('讓檢查變鬆')]);
+  assert.deepEqual(sourceAt(BEFORE_TWO), [['https://github.com/teacherjung/ai-collab-kit/pull/188#issuecomment-8022685445', false]], `切點前的一般題來源是 #188、不含讓檢查變鬆；${FIX}`);
+  assert.deepEqual(sourceAt(TWO), [['https://github.com/teacherjung/ai-collab-kit/pull/189#issuecomment-8023787893', true]], `切點起的一般題來源是 #189、含讓檢查變鬆；${FIX}`);
+  const now = settings.rulingAssignments.find((r) => r.id === 'owner' && r.until === null);
+  for (const word of ['錢與禁區', '個人資料要不要公開', '刪除', 'A5 本人點頭', '親眼看的驗收', 'G2 疑似破口']) assert.ok(now.scope.includes(word), `只問本人的範圍少了「${word}」；${FIX}`);
 });
