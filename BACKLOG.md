@@ -34,6 +34,7 @@
 - 2026-12-18（理財 #792 掃描中途重開機）暫存的掃描樹不見、git 登記還在時，`tools/review-launch.js` 的 `--scan` 與 `--scan-close` 都退 2；現在的解法：只對那一筆跑 `git worktree remove <那棵樹的路徑>`／`tools/review-launch.js` 開樹與收樹那一段／再發生一次，或下次本來就要動那一段。
 - 2026-12-19（Antigravity 離線試審套件 #174 的舊版本，沒貼留言）連接器除了工具還能提供「資源」（只讀的檔案、文件）：Antigravity 讀資源的內建工具（它自報是 `list_resources`、`read_resource`）不在攔截器第一層的比對範圍（`call_mcp_tool|mcp_.*`），第二層 `mcp(*)` 擋不擋沒量／`templates/hook-antigravity-global.json` 的 `matcher`、`tools/antigravity-guard.js` 檔頭「守不到的」／要在 Antigravity 接任何連接器之前（照 B3 本來就要先問擁有者），用無害的測試鈕伺服器量一次。現在一個連接器都沒接，碰不到。
 - 2026-12-19（文件園丁第 2 次整理）新寫的失敗訊息沒說怎麼修：①（已做，2026-12-19：隔離箱收尾失敗時訊息直接印出留下的那個資料夾）；②登入失效、碰到沒放行的動作、沒有輸出，都沒說下一步；③凍結的 Antigravity 副本不在時，體檢叫人確認 PATH，其實要照 README「掃描」重新凍結；④`--check` 只說缺什麼，沒說照檔頭的步驟裝、改完重跑／`tools/review-launch.js`、`tools/preflight.js`、`tools/antigravity-guard.js`／②③屬停損線那一族，下次本來就要改那幾支時，或真的有人因此卡住；④動到攔截器，先問擁有者。
+- 2026-12-30（[套件 #195 掃描](https://github.com/teacherjung/ai-collab-kit/pull/195#issuecomment-8220719941)，對帳判不屬 F6）前後對照圖的寫法沒交代：新增或移除整個畫面、拿掉中間的操作步驟時，前後沒有同一個畫面可以對照，純刪除時右邊也沒有新的地方可以框／`templates/progress-report.md` 講前後對照圖的那一條／下次真的要請擁有者決定這種改變、照範本畫不出來時，照那一次的畫法補一句。
 
 ## 排定
 
