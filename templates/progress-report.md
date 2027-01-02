@@ -85,7 +85,7 @@
 進度摘要：已更新（10/06 10:56）
 ```
 
-## 畫成圖的底稿與拍法（用字回報不用看）
+## 畫成圖的底稿與拍法（這次沒有圖要畫就不用看）
 
 1. 把下面整塊抄到倉庫外的暫存資料夾，存成一個網頁檔，再改字；不要直接改這一份
 2. 一個 `<section>` 就是一張圖；放不下就多開一個 `<section>`
@@ -112,11 +112,12 @@ p.sub::before{left:42px;top:16px;width:10px;height:10px;background:none;border:1
 p.ask{padding-left:0}
 p.opt{padding-left:42px;margin-top:8px}
 p.ask::before,p.opt::before{display:none}
-.opt+p:not(.opt){margin-top:24px}
+.opt+p:not(.opt),p+p.ask{margin-top:24px}
 .pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;margin:16px 0 22px 32px}
 figcaption{margin-bottom:4px}
 figure+figure figcaption{font-weight:600}
 .shot{position:relative;min-height:120px;border:1.5px solid #000;background:#f9f4e7;color:#1d1a17}
+.shot:has(img){min-height:0;background:none}
 .shot img{display:block;width:100%}
 .shot i{position:absolute;border-radius:10px}
 .new{border:4px solid #e0561b}
