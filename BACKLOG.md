@@ -37,6 +37,8 @@
 - 2026-12-30（[套件 #195 掃描](https://github.com/teacherjung/ai-collab-kit/pull/195#issuecomment-8220719941)，對帳判不屬 F6）前後對照圖的寫法沒交代：新增或移除整個畫面、拿掉中間的操作步驟時，前後沒有同一個畫面可以對照，純刪除時右邊也沒有新的地方可以框／`templates/progress-report.md` 講前後對照圖的那一條／下次真的要請擁有者決定這種改變、照範本畫不出來時，照那一次的畫法補一句。
 - 2027-01-02（[套件 #198 掃描](https://github.com/teacherjung/ai-collab-kit/pull/198#issuecomment-8301408830) 第 3 條，對帳判不屬 F6）同一份回報只有幾處做不出圖時，範本只寫了號碼照編，沒寫其餘的圖是不是照放、缺圖那一處要不要寫原因／`templates/progress-report.md` 講「該畫成圖卻做不出圖」的那一條／下次真的碰到時，照那一次的寫法補一句。
 - 2027-01-02（[套件 #199 掃描](https://github.com/teacherjung/ai-collab-kit/pull/199#issuecomment-8304853927) 第 4 條，對帳判不屬 F6）畫成圖的底稿只在載入與視窗大小改變時檢查：在同一個分頁只改網址最後的張數、不重新載入，就不會重查，紅條可能漏掉。照範本的拍法一張開一次瀏覽器，不會碰到／`templates/progress-report.md` 檔尾底稿的 `<script>`／有人改成用同一個分頁連續拍，或下次本來就要動那一段。
+- 2027-01-02（[理財 #874 掃描](https://github.com/teacherjung/personal-finance-webapp/pull/874#issuecomment-8306894067) 第 1 條，對帳判不屬 F6）畫成圖的拍法，指令每一張都寫 `1.png`：照抄時只換張數，後一張會蓋掉前一張；路徑是相對的，也可能寫進工作樹。傳之前把整份圖打開看就會發現／`templates/progress-report.md` 拍法第 6 步／真的有人蓋掉或寫錯地方，或下次本來就要動那一步。
+- 2027-01-02（[理財 #874 掃描](https://github.com/teacherjung/personal-finance-webapp/pull/874#issuecomment-8306894067) 第 3 條，對帳判不屬 F6）畫成圖的底稿判斷截圖有沒有變小時容許 1 像素：原寬 559 縮成 558 不會亮紅條。縮不到百分之一，看不出來／`templates/progress-report.md` 檔尾底稿的 `<script>`／下次本來就要動那一段，順手看要不要改成半像素。
 
 ## 排定
 
