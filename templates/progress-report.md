@@ -89,7 +89,7 @@
 
 1. 把下面整塊抄到倉庫外的暫存資料夾，存成一個網頁檔，再改字；不要直接改這一份
 2. 一個 `<section>` 就是一張圖；放不下就多開一個 `<section>`
-3. 截圖：刪掉 `.shot` 裡編的字，換成 `<img src="截圖檔">`。只裁要看的那一塊，左右兩張裁一樣的範圍；不改截圖的顏色。太高的（例如整個手機畫面）底稿會整張等比例縮到一頁放得下
+3. 截圖：刪掉 `.shot` 裡編的字，換成 `<img src="截圖檔">`。只裁要看的那一塊，左右兩張裁一樣的範圍；不改截圖的顏色。太高的（例如整個手機畫面）自己占一張 `<section>`，底稿會把截圖等比例縮到剛好放得下；縮完會矮過 300 像素就不縮、亮紅條：把字寫短，或把「量到的」「推論的」移到下一張
 4. 框用 `<i>`，四個數字是它在那張截圖裡的位置（從左、從上、寬、高，都用百分比）：`new` 是橘框（新的地方），`later` 是綠色虛線框（他看過圖之後才改的地方）
 5. 一張一張拍，網址最後的 `#p1`、`#p2` 是第幾張：`<Chrome 的執行檔> --headless=new --hide-scrollbars --window-size=1280,800 --force-device-scale-factor=2 --screenshot=1.png 'file:///<暫存資料夾>/report.html#p1'`
 6. 拍出來最上面有紅條＝放不下、字超出去，或截圖沒讀到：修好再拍，不要傳出去。紅條看不出內容寫錯，圖還是要自己看過
@@ -173,15 +173,19 @@ document.querySelectorAll("section").forEach((s, i, all) => {
 if (location.hash) location.replace(location.hash);
 addEventListener("load", () => document.querySelectorAll("section").forEach((s) => {
   if (!s.offsetParent) return;
-  s.querySelectorAll("img").forEach((e) => { // 太高的截圖等比例縮到 480 高，框跟著縮（3 是左右黑框）
-    if (e.offsetHeight > 480) e.parentElement.style.width = `${(480 * e.naturalWidth) / e.naturalHeight + 3}px`;
-  });
   const foot = s.querySelector("footer");
-  const low = Math.max(...[...s.children].filter((e) => e !== foot).map((e) => e.getBoundingClientRect().bottom));
+  const over = () => Math.max(...[...s.children].filter((e) => e !== foot).map((e) => e.getBoundingClientRect().bottom)) - foot.getBoundingClientRect().top;
+  const high = (e) => e.getBoundingClientRect().height;
+  const imgs = [...s.querySelectorAll("img")];
+  // 這一張只有一段、一組對照還放不下：截圖等比例縮到剩下的高度，框跟著縮（8 是跟頁尾的間隔、3 是左右黑框）；會矮過 300 就不縮
+  if (over() > 0 && s.querySelectorAll("h2").length < 2 && s.querySelectorAll(".pair").length === 1) {
+    const fit = Math.floor(Math.max(...imgs.map(high)) - over() - 8);
+    if (fit >= 300) imgs.filter((e) => high(e) > fit).forEach((e) => { e.parentElement.style.width = `${(fit * e.naturalWidth) / e.naturalHeight + 3}px`; });
+  }
   const bad = [];
-  if (low > foot.getBoundingClientRect().top) bad.push("放不下，多開一張");
+  if (over() > 0) bad.push("放不下，多開一張");
   if ([...s.querySelectorAll("p,h2,figcaption,.shot")].some((e) => e.scrollWidth > e.clientWidth + 1)) bad.push("有字或截圖超出去");
-  if ([...s.querySelectorAll("img")].some((e) => !e.naturalWidth)) bad.push("截圖沒讀到");
+  if (imgs.some((e) => !e.naturalWidth)) bad.push("截圖沒讀到");
   if (bad.length) { s.classList.add("bad"); s.dataset.bad = bad.join("；"); }
 }));
 </script>
