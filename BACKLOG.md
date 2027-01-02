@@ -35,6 +35,8 @@
 - 2026-12-19（Antigravity 離線試審套件 #174 的舊版本，沒貼留言）連接器除了工具還能提供「資源」（只讀的檔案、文件）：Antigravity 讀資源的內建工具（它自報是 `list_resources`、`read_resource`）不在攔截器第一層的比對範圍（`call_mcp_tool|mcp_.*`），第二層 `mcp(*)` 擋不擋沒量／`templates/hook-antigravity-global.json` 的 `matcher`、`tools/antigravity-guard.js` 檔頭「守不到的」／要在 Antigravity 接任何連接器之前（照 B3 本來就要先問擁有者），用無害的測試鈕伺服器量一次。現在一個連接器都沒接，碰不到。
 - 2026-12-19（文件園丁第 2 次整理）新寫的失敗訊息沒說怎麼修：①（已做，2026-12-19：隔離箱收尾失敗時訊息直接印出留下的那個資料夾）；②登入失效、碰到沒放行的動作、沒有輸出，都沒說下一步；③凍結的 Antigravity 副本不在時，體檢叫人確認 PATH，其實要照 README「掃描」重新凍結；④`--check` 只說缺什麼，沒說照檔頭的步驟裝、改完重跑／`tools/review-launch.js`、`tools/preflight.js`、`tools/antigravity-guard.js`／②③屬停損線那一族，下次本來就要改那幾支時，或真的有人因此卡住；④動到攔截器，先問擁有者。
 - 2026-12-30（[套件 #195 掃描](https://github.com/teacherjung/ai-collab-kit/pull/195#issuecomment-8220719941)，對帳判不屬 F6）前後對照圖的寫法沒交代：新增或移除整個畫面、拿掉中間的操作步驟時，前後沒有同一個畫面可以對照，純刪除時右邊也沒有新的地方可以框／`templates/progress-report.md` 講前後對照圖的那一條／下次真的要請擁有者決定這種改變、照範本畫不出來時，照那一次的畫法補一句。
+- 2027-01-02（[套件 #198 掃描](https://github.com/teacherjung/ai-collab-kit/pull/198#issuecomment-8301408830) 第 1、5 條，對帳判不屬 F6）畫成圖的底稿有兩種錯不會亮紅條：忘了把編的字換成截圖；網址寫了不存在的張數（會拍到第一張）。現在靠傳之前把整份圖打開看／`templates/progress-report.md` 檔尾底稿的 `<script>`／真的有一張這樣傳出去過，或下次本來就要動那一段。
+- 2027-01-02（[套件 #198 掃描](https://github.com/teacherjung/ai-collab-kit/pull/198#issuecomment-8301408830) 第 3 條，對帳判不屬 F6）同一份回報只有幾處做不出圖時，範本只寫了號碼照編，沒寫其餘的圖是不是照放、缺圖那一處要不要寫原因／`templates/progress-report.md` 講「該畫成圖卻做不出圖」的那一條／下次真的碰到時，照那一次的寫法補一句。
 
 ## 排定
 
@@ -52,7 +54,7 @@
 
 ## 做完的
 
-> 各條原始完整調查、中間量測與三欄背景全文已歸檔於主目錄上一層歸檔區（`kit-backlog-completed-full-20261029.md`、`batch2-remaining-machines-report-20261030.md`），本節保留每件來源、主題與落地 PR 摘要（2026-12-18 整理搬來的照原文）（共 107 件，不刪條目）。
+> 各條原始完整調查、中間量測與三欄背景全文已歸檔於主目錄上一層歸檔區（`kit-backlog-completed-full-20261029.md`、`batch2-remaining-machines-report-20261030.md`），本節保留每件來源、主題與落地 PR 摘要（2026-12-18 整理搬來的照原文）（共 109 件，不刪條目）。
 
 - 2027-01-01（[套件 #197 掃描](https://github.com/teacherjung/ai-collab-kit/pull/197#issuecomment-8281304146) 第 2 條，對帳判不屬 F6）做完的回報只有幾處做得出圖時，號碼怎麼編沒交代：做不出圖的那一處還算不算一個號碼、後面的要不要往前遞補，遞補了會跟請他決定時那張圖的號碼對不上／`templates/progress-report.md` 講做完的回報那一條（圖的標題與號碼、做不出圖那兩點）／下次真的有一處做不出圖、其他處做得出來時，照那一次的編法補一句。——落地：套件 #198（做完的回報改成畫成圖；每一處都編號，沒有圖的也編，不遞補）。
 - 2027-01-01（[套件 #196 掃描](https://github.com/teacherjung/ai-collab-kit/pull/196#issuecomment-8278682644) 第 3 條，對帳判不屬 F6）一次回報好幾支已合併的變更、有好幾張圖時，每張圖都有「第一處」，範本沒寫號碼怎麼編、怎麼說是哪一張／`templates/progress-report.md` 講做完的回報那一條與「一次報好幾件事」那一條／下次真的一次報好幾支都有圖、他問是哪一張時，照那一次的說法補一句。——落地：套件 #198（做完的回報改成畫成圖；同一份回報裡號碼不重複，一路編下去）。

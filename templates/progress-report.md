@@ -46,7 +46,7 @@
 
 - 都用最下面那一份底稿；左邊「現在」、右邊「改成」：同一個畫面、同一份假資料，不放真資料（畫法是實作者整理的，不是原話）
 - 「改成」那邊，新的地方用框圈起來；每一處上面一句短標題（`[第一處] …`、`[第二處] …`）
-- 請 **擁有者** 決定看得到的改變時（畫面、字、操作步驟），題目附前後對照圖（**擁有者** 2026-12-30）：圖跟題目同一次給；題目用字寫，照圖的順序一處一處問，每一處寫現在怎樣、改成怎樣、選項、好處與代價；圖只在對話裡給，貼在PR上的「待裁」留言只寫字
+- 請 **擁有者** 決定看得到的改變時（畫面、字、操作步驟），題目附前後對照圖（**擁有者** 2026-12-30）：圖跟題目同一次給；題目用字寫，照圖的順序一處一處問，每一處寫現在怎樣、改成怎樣、選項、好處與代價；圖只在對話裡給，貼在PR上的「待裁」留言只寫字。跟畫成圖的完工回報在同一則時，這一題的題目、選項與對照圖也照前六段畫進圖裡（這一句是實作者補的，不是原話）
 - 做完的回報：「改成」那邊拍做好的畫面（合併的那一版、假資料），不拿示意圖代替
 - 他看過圖之後才改的那一處：左邊改放他上次看的、標「你上次看的」（不標「現在」），右邊放做好的、標「做好的」，不一樣的地方用綠色虛線框標出來；`要你注意的` 寫是第幾處
 
@@ -89,7 +89,7 @@
 
 1. 把下面整塊抄到倉庫外的暫存資料夾，存成一個網頁檔，再改字；不要直接改這一份
 2. 一個 `<section>` 就是一張圖；放不下就多開一個 `<section>`
-3. 截圖：刪掉 `.shot` 裡編的字，換成 `<img src="截圖檔">`。只裁要看的那一塊，左右兩張裁一樣的範圍；不改截圖的顏色
+3. 截圖：刪掉 `.shot` 裡編的字，換成 `<img src="截圖檔">`。只裁要看的那一塊，左右兩張裁一樣的範圍；不改截圖的顏色。太高的（例如整個手機畫面）底稿會整張等比例縮到一頁放得下
 4. 框用 `<i>`，四個數字是它在那張截圖裡的位置（從左、從上、寬、高，都用百分比）：`new` 是橘框（新的地方），`later` 是綠色虛線框（他看過圖之後才改的地方）
 5. 一張一張拍，網址最後的 `#p1`、`#p2` 是第幾張：`<Chrome 的執行檔> --headless=new --hide-scrollbars --window-size=1280,800 --force-device-scale-factor=2 --screenshot=1.png 'file:///<暫存資料夾>/report.html#p1'`
 6. 拍出來最上面有紅條＝放不下、字超出去，或截圖沒讀到：修好再拍，不要傳出去。紅條看不出內容寫錯，圖還是要自己看過
@@ -173,6 +173,9 @@ document.querySelectorAll("section").forEach((s, i, all) => {
 if (location.hash) location.replace(location.hash);
 addEventListener("load", () => document.querySelectorAll("section").forEach((s) => {
   if (!s.offsetParent) return;
+  s.querySelectorAll("img").forEach((e) => { // 太高的截圖等比例縮到 480 高，框跟著縮（3 是左右黑框）
+    if (e.offsetHeight > 480) e.parentElement.style.width = `${(480 * e.naturalWidth) / e.naturalHeight + 3}px`;
+  });
   const foot = s.querySelector("footer");
   const low = Math.max(...[...s.children].filter((e) => e !== foot).map((e) => e.getBoundingClientRect().bottom));
   const bad = [];
