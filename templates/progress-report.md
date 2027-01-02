@@ -40,7 +40,7 @@
 - 一張放不下就多一張，不縮小字；同一處的字和圖放在同一張（截圖放不下的那一處照下一條）；同一段接到下一張時，標籤後面加「（續）」
 - 截圖也不縮小（**擁有者** 2027-01-02）。先裁到只剩要看的那一塊；裁完放進去還是放不下、或會變小的（例如整個手機畫面、寬的電腦畫面），前後對照單獨一張，照閱讀順序接在後面：
   - 那一處（或那一題）的字寫完，最後一條寫「圖示在下一張」，就換張；下一張就是它的前後對照
-  - 單獨那張多高多寬照截圖；上面只寫 `[第一處]` 與「現在」「改成」，不重複那一句
+  - 單獨那張多高多寬照截圖；上面只寫 `[第一處]` 與左右兩邊的標籤，不重複那一句
   - 其餘的字從再下一張接著寫
 - 題目與選項也在圖裡；圖裡的連結點不開，題目留痕的連結放 `附件`
 - 圖和圖中間不夾字，也不另外加說明字；圖只在對話裡給，不貼到PR
@@ -98,7 +98,7 @@
 4. 單獨一張的用 `<section class="solo">`，照下面第三處的排法
 5. 框用 `<i>`，四個數字是它在那張截圖裡的位置（從左、從上、寬、高，都用百分比）：`new` 是橘框（新的地方），`later` 是綠色虛線框（他看過圖之後才改的地方）
 6. 一張一張拍，網址最後的 `#p1`、`#p2` 是第幾張：`<Chrome 的執行檔> --headless=new --hide-scrollbars --window-size=1280,800 --force-device-scale-factor=2 --screenshot=1.png 'file:///<暫存資料夾>/report.html#p1'`。單獨那張先照樣拍，紅條會寫視窗要多大，改 `--window-size` 再拍一次
-7. 拍出來最上面有紅條＝放不下、截圖變小、字超出去、截圖沒讀到或還沒換上、網址的張數不存在，或單獨那張的視窗大小不對：修好再拍，不要傳出去。紅條看不出內容寫錯，圖還是要自己看過
+7. 拍出來最上面有紅條＝放不下、截圖變小、字超出去、截圖沒讀到或還沒換上、網址的張數不存在，或視窗大小不對（紅條會寫要多大）：修好再拍，不要傳出去。紅條看不出內容寫錯，圖還是要自己看過
 
 ```html
 <!doctype html>
@@ -200,14 +200,14 @@ const check = () => document.querySelectorAll("section").forEach((s) => {
   const imgs = [...s.querySelectorAll("img")];
   const bad = [];
   if (location.hash && !document.querySelector(":target")) bad.push("網址寫的這一張不存在");
-  if ([...s.querySelectorAll(".shot")].some((e) => !e.querySelector("img"))) bad.push("編的字還沒換成截圖");
+  if ([...s.querySelectorAll(".shot")].some((e) => !e.querySelector("img") || e.textContent.trim())) bad.push("編的字還沒換成截圖");
   if ([...s.children].some((e) => e !== foot && box(e).bottom > box(foot).top)) bad.push("放不下：多開一張，截圖太高就單獨一張");
   // 有寫 srcset 的倍數，naturalWidth 就是原本畫面上的寬
   if (imgs.some((e) => box(e).width + 1 < e.naturalWidth)) bad.push("截圖變小了：裁小一點，或單獨一張");
   if ([...s.querySelectorAll("p,h2,figcaption,.shot")].some((e) => e.scrollWidth > e.clientWidth + 1)) bad.push("有字或截圖超出去");
   if (imgs.some((e) => !e.naturalWidth)) bad.push("截圖沒讀到");
   const [w, h] = [Math.ceil(box(s).width), Math.ceil(box(s).height)];
-  if (s.matches(".solo") && (innerWidth !== w || innerHeight !== h)) bad.push(`視窗改成 ${w},${h} 再拍`);
+  if (innerWidth !== w || innerHeight !== h) bad.push(`視窗改成 ${w},${h} 再拍`);
   s.classList.toggle("bad", bad.length > 0);
   s.dataset.bad = bad.join("；");
 });

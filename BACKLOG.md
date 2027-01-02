@@ -36,6 +36,7 @@
 - 2026-12-19（文件園丁第 2 次整理）新寫的失敗訊息沒說怎麼修：①（已做，2026-12-19：隔離箱收尾失敗時訊息直接印出留下的那個資料夾）；②登入失效、碰到沒放行的動作、沒有輸出，都沒說下一步；③凍結的 Antigravity 副本不在時，體檢叫人確認 PATH，其實要照 README「掃描」重新凍結；④`--check` 只說缺什麼，沒說照檔頭的步驟裝、改完重跑／`tools/review-launch.js`、`tools/preflight.js`、`tools/antigravity-guard.js`／②③屬停損線那一族，下次本來就要改那幾支時，或真的有人因此卡住；④動到攔截器，先問擁有者。
 - 2026-12-30（[套件 #195 掃描](https://github.com/teacherjung/ai-collab-kit/pull/195#issuecomment-8220719941)，對帳判不屬 F6）前後對照圖的寫法沒交代：新增或移除整個畫面、拿掉中間的操作步驟時，前後沒有同一個畫面可以對照，純刪除時右邊也沒有新的地方可以框／`templates/progress-report.md` 講前後對照圖的那一條／下次真的要請擁有者決定這種改變、照範本畫不出來時，照那一次的畫法補一句。
 - 2027-01-02（[套件 #198 掃描](https://github.com/teacherjung/ai-collab-kit/pull/198#issuecomment-8301408830) 第 3 條，對帳判不屬 F6）同一份回報只有幾處做不出圖時，範本只寫了號碼照編，沒寫其餘的圖是不是照放、缺圖那一處要不要寫原因／`templates/progress-report.md` 講「該畫成圖卻做不出圖」的那一條／下次真的碰到時，照那一次的寫法補一句。
+- 2027-01-02（[套件 #199 掃描](https://github.com/teacherjung/ai-collab-kit/pull/199#issuecomment-8304853927) 第 4 條，對帳判不屬 F6）畫成圖的底稿只在載入與視窗大小改變時檢查：在同一個分頁只改網址最後的張數、不重新載入，就不會重查，紅條可能漏掉。照範本的拍法一張開一次瀏覽器，不會碰到／`templates/progress-report.md` 檔尾底稿的 `<script>`／有人改成用同一個分頁連續拍，或下次本來就要動那一段。
 
 ## 排定
 
